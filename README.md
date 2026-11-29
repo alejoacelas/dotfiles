@@ -21,9 +21,9 @@ backs up conflicting real files.
 
 | Source | Used by |
 |---|---|
-| `agents/AGENTS.md` | Global Claude and Codex instructions |
+| `agents/AGENTS.md` | Global Claude, Codex, and Antigravity/Gemini instructions |
 | `claude/settings.json`, `claude/hooks/` | Claude settings and hooks |
-| `skills/` | Shared custom skills for Claude Code and Codex |
+| `skills/` | Shared custom skills for Claude Code, Codex, and Antigravity |
 | `claude/skills/`, `codex/skills/` | Client-specific exceptions |
 | `codex/hooks.json`, `codex/rules/` | Codex hooks and rules |
 | `codex/config.toml` | Codex settings |
@@ -32,8 +32,8 @@ backs up conflicting real files.
 | `warp/tab_configs/` | Warp tab presets |
 
 Create custom skills in `skills/<name>/SKILL.md`, then run `bin/install.sh`.
-They install into `~/.claude/skills/`, `~/.agents/skills/` and `~/.codex/skills/`
-from one source.
+They install into `~/.claude/skills/`, `~/.agents/skills/`, `~/.codex/skills/`
+and `~/.gemini/config/skills/` from one source.
 Reserve `claude/skills/` and `codex/skills/` for client-specific exceptions;
 each skill name should appear in only one source directory per client.
 Installed registries remain real directories so other installers can add skills.

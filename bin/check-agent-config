@@ -23,6 +23,11 @@ CODEX_SKILL_ROOTS = [
     os.path.join(HOME, ".agents/skills"),
     os.path.join(HOME, ".codex/skills"),
 ]
+GEMINI_SKILLS = os.path.join(HOME, ".gemini/config/skills")
+GEMINI_INSTRUCTIONS = (
+    os.path.join(HOME, ".gemini/config/AGENTS.md"),
+    os.path.join(HOME, ".gemini/GEMINI.md"),
+)
 SKIP_DIRS = {".git", "node_modules", "archive", ".venv", "venv", "__pycache__"}
 # Worktrees repeat their main checkout's instruction files.
 PAIR_SKIP_DIRS = SKIP_DIRS | {".worktrees", ".claude"}
@@ -83,6 +88,7 @@ def check_skills():
     targets = [((TRACKED_CLAUDE_SKILLS, PRIVATE_CLAUDE_SKILLS), CLAUDE_SKILLS)]
     targets.extend(((TRACKED_CODEX_SKILLS, PRIVATE_CODEX_SKILLS), root)
                    for root in CODEX_SKILL_ROOTS)
+    targets.append(((), GEMINI_SKILLS))
     for source, root in targets:
         tracked = list_skills(*SHARED_SKILLS, *source)
         installed = list_skills(root)
@@ -102,6 +108,10 @@ def main():
     check_dangling(os.path.join(HOME, ".claude"))
     for root in CODEX_SKILL_ROOTS:
         check_dangling(root)
+    check_dangling(GEMINI_SKILLS)
+    for path in GEMINI_INSTRUCTIONS:
+        if os.path.islink(path) and not os.path.exists(os.path.realpath(path)):
+            hard.append((path, f"dangling symlink → {os.readlink(path)}"))
     for root in SHARED_SKILLS:
         check_dangling(root)
     check_dangling(TRACKED_CLAUDE_SKILLS)

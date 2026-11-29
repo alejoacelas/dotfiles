@@ -98,6 +98,16 @@ for skill in "$DOTFILES"/skills/* "$DOTFILES"/private-skills/skills/* "$DOTFILES
 done
 prune_stale_dotfiles_skill_links "$HOME/.agents/skills"
 prune_stale_dotfiles_skill_links "$HOME/.codex/skills"
+# Antigravity (and Gemini CLI) share the same global instructions and skills.
+link agents/AGENTS.md   "$HOME/.gemini/config/AGENTS.md"
+link agents/AGENTS.md   "$HOME/.gemini/GEMINI.md"
+real_dir "$HOME/.gemini/config/skills"
+for skill in "$DOTFILES"/skills/* "$DOTFILES"/private-skills/skills/*; do
+  [ -e "$skill" ] || continue
+  name="$(basename "$skill")"
+  link "${skill#"$DOTFILES"/}" "$HOME/.gemini/config/skills/$name"
+done
+prune_stale_dotfiles_skill_links "$HOME/.gemini/config/skills"
 # One Codex configuration for every session.
 link codex/config.toml "$HOME/.codex/config.toml"
 link shell/zprofile       "$HOME/.zprofile"

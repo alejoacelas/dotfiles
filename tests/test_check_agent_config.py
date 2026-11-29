@@ -37,7 +37,7 @@ class SkillInstallationTests(unittest.TestCase):
         self.assertNotIn('DRIFT', result.stdout)
         self.assertNotIn('UNMANAGED', result.stdout)
 
-    def test_shared_sources_require_both_clients(self):
+    def test_shared_sources_require_all_clients(self):
         for source, name in (('skills', 'public'), ('private-skills/skills', 'private')):
             self.skill('best/systems/dotfiles/' + source, name)
             for registry in ('.agents/skills', '.codex/skills'):
@@ -46,8 +46,11 @@ class SkillInstallationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('~/.claude/skills: missing tracked skill public', result.stdout)
         self.assertIn('~/.claude/skills: missing tracked skill private', result.stdout)
+        self.assertIn('~/.gemini/config/skills: missing tracked skill public', result.stdout)
+        self.assertIn('~/.gemini/config/skills: missing tracked skill private', result.stdout)
         for name in ('public', 'private'):
             self.skill('.claude/skills', name)
+            self.skill('.gemini/config/skills', name)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('UNMANAGED', result.stdout)

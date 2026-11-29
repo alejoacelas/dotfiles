@@ -40,13 +40,17 @@ class InstallTests(unittest.TestCase):
                 for client in ('.claude', '.agents', '.codex'):
                     self.assertEqual((home / client / 'skills/shared').resolve(),
                                      private / 'claude/skills/shared')
+                for target in ('.gemini/config/AGENTS.md', '.gemini/GEMINI.md'):
+                    self.assertEqual((home / target).resolve(), repo / 'agents/AGENTS.md')
                 for base, name in ((repo, 'public-default'), (private, 'private-default')):
-                    for client in ('.claude', '.agents', '.codex'):
-                        self.assertEqual((home / client / 'skills' / name).resolve(),
+                    for registry in ('.claude/skills', '.agents/skills', '.codex/skills', '.gemini/config/skills'):
+                        self.assertEqual((home / registry / name).resolve(),
                                          base / 'skills' / name)
                 self.assertTrue((home / '.claude/skills/claude-only').is_symlink())
                 self.assertFalse((home / '.codex/skills/claude-only').exists())
                 self.assertFalse((home / '.agents/skills/claude-only').exists())
+                self.assertFalse((home / '.gemini/config/skills/claude-only').exists())
+                self.assertFalse((home / '.gemini/config/skills/shared').exists())
 
     def test_prunes_retired_skills_before_checking_external_links(self):
         source = Path(__file__).resolve().parents[1] / 'bin/install.sh'

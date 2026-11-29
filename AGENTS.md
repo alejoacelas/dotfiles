@@ -31,8 +31,8 @@ Before editing Claude settings, check that `~/.claude/settings.json` still links
 this repo; Claude can replace that link when saving settings. Neither settings file
 is a credential store. Keep secrets in 1Password and ignored, owner-only `.env` files.
 
-Create custom skills in `skills/` by default; the installer exposes them to both
-Claude Code and Codex from one maintained source. Use `private-skills/skills/`
+Create custom skills in `skills/` by default; the installer exposes them to
+Claude Code, Codex, and Antigravity from one maintained source. Use `private-skills/skills/`
 for private skills. Reserve
 `claude/skills/` and `codex/skills/` for skills that require a particular client.
 Run `bin/install.sh` after adding a skill. Keep installed skill
