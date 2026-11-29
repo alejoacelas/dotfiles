@@ -169,4 +169,6 @@ paragraph into a bullet.
   to the Claude Console organization with my plan's monthly credits, and client
   work to the client.
 - Use subagents for independent work that can run in parallel or needs its own
-  context, on the most capable model at your own effort level.
+  context. Give a well-scoped task (a clear goal, known sources and a checkable
+  result, such as gathering or looking things up) to an Opus subagent. Keep Fable,
+  at your own effort level, for tasks that need judgment or are open-ended.
