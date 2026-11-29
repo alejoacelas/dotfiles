@@ -169,5 +169,12 @@ paragraph into a bullet.
   to the Claude Console organization with my plan's monthly credits, and client
   work to the client.
 - Use subagents for independent work that can run in parallel or needs its own
-  context. When the task you delegate is well scoped, run it on Opus; otherwise
-  use the most capable model at your own effort level.
+  context. Fable costs the most, so pick each subagent's model by what the task
+  needs, using your judgment:
+  - Haiku for many small, easy items: filtering, classifying or pulling facts out
+    of a pile of documents, where a miss is cheap or gets checked afterwards.
+  - Opus for well-scoped work with several steps: downloading and parsing sources,
+    lookups across sites or files, a build to a clear specification.
+  - Fable, at your own effort level, where the quality of judgment decides the
+    result: unclear or open-ended problems, design, writing I will read, hard
+    debugging, and reviewing other agents' work.
