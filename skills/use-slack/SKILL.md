@@ -1,64 +1,37 @@
 ---
 name: use-slack
-description: Connect to and work with the AI Uplift for EA Slack workspace using the signed-in user's Slack web-session credentials. Also reads the Impact Ops workspace, which Alejo has left. Use for setup, authentication checks, channel and DM lookup, message search and history, thread retrieval, permalinks, or user-approved message sending.
+description: Read and act in Alejo's Slack workspaces (AI Uplift for EA by default) with the `slk` command-line tool, which uses his browser session and can do anything the Slack app can: history, threads, search, unreads and catch-up, posting, scheduling, files, canvases, lists, reminders, workflows, profile and status, admin, Slack AI, and huddles with audio and video. Use for any Slack lookup or action.
 ---
 
-# Slack workspaces
+# Slack with slk
 
-Use `scripts/slack.py` for every Slack command. It defaults to `ai-uplift`. The client
-checks the exact team identity before authentication or sent-DM queries.
+`slk` (source: `~/best/systems/slk`) calls the same internal methods the Slack web app
+does, with Alejo's browser session. `slk --help` lists every command; each command's
+`--help` has examples. Add `--json` for raw output.
 
-Alejo left Impact Ops in early November 2026 and no longer uses its Slack. `-w impact-ops`
-stays only for reading old history when he asks, while its saved session still works.
-Never send there, and don't ask him to sign in again or refresh that session.
+- **Workspace:** AI Uplift by default. Others: `slk -w <subdomain> …`; `slk auth workspaces`
+  lists them. Alejo left Impact Ops: read its history only when he asks, never send there.
+  Its account (`-w impactopsworkspace`) is also the second test user for slk tests.
+- **Auth:** `slk auth` shows who you are. If calls fail with `invalid_auth`, run
+  `slk auth refresh` on the Mac (it reads fresh tokens from the agent Chrome), then retry.
+- **Read-only:** set `SLK_READONLY=1` to make slk refuse anything that changes Slack.
+- **Anything without a command:** `slk call <method> key=value …`. The method list with
+  parameters and which token types work is `~/best/systems/slk/catalog/methods.json`.
 
-Set `SKILL_DIR` to the directory containing this file, then run commands as:
-
-```bash
-python3 "$SKILL_DIR/scripts/slack.py" auth
-python3 "$SKILL_DIR/scripts/slack.py" sent-dms 5
-```
-
-## Setup
-
-Run `auth` for the selected workspace. If authentication fails or credentials
-are missing, follow [setup](references/setup.md), then rerun `auth`. Verify the
-returned team matches the selected workspace before continuing.
-
-## Reading Slack
-
-Resolve Slack user IDs before presenting or attributing messages:
+Conversations take `#name`, `@person`, an ID or a permalink. Output shows names, and the
+organisation for Slack Connect people.
 
 ```bash
-python3 "$SKILL_DIR/scripts/slack.py" user-lookup
+slk catchup                         # unreads, mentions, threads with new replies, saved items due
+slk history '#channel' -n 50 --threads
+slk thread <permalink>
+slk search 'from:@pablo in:#too-much-ai budget' --limit 300
+slk post '#channel' 'text' [--thread TS]   # also: schedule, edit, delete, react, upload
+slk huddle join '#channel' && slk huddle record out.wav --seconds 60 && slk huddle leave
 ```
 
-Use the resulting ID-to-name map for history, replies, and search results. Slack
-Connect users may not appear in that map; use the `user_profile` embedded in shared
-channel messages and state any unresolved identity rather than guessing.
+## Sending
 
-Useful commands:
-
-```bash
-python3 "$SKILL_DIR/scripts/slack.py" history CHANNEL_ID 50
-python3 "$SKILL_DIR/scripts/slack.py" replies CHANNEL_ID THREAD_TS
-python3 "$SKILL_DIR/scripts/slack.py" search "QUERY" 50
-python3 "$SKILL_DIR/scripts/slack.py" permalink CHANNEL_ID MESSAGE_TS
-python3 "$SKILL_DIR/scripts/slack.py" sent-dms 5
-```
-
-## Sending Slack
-
-Treat sending as an external side effect. Show the exact destination and final
-message to the user and obtain confirmation immediately before running:
-
-```bash
-python3 "$SKILL_DIR/scripts/slack.py" send CHANNEL_ID "MESSAGE"
-python3 "$SKILL_DIR/scripts/slack.py" send CHANNEL_ID "REPLY" THREAD_TS
-```
-
-The connection method was learned from the
-[HartreeWorks Slack skill](https://github.com/HartreeWorks/skill--slack); this
-package uses its own minimal standard-library client because upstream declares no
-redistribution license. Browser tokens use Slack's unofficial web client interface
-and can stop working when Slack changes it.
+Posting, reacting, editing, inviting and anything else other people can see is an
+external side effect. Show Alejo the exact destination and final text and get his
+confirmation immediately before running it.
