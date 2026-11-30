@@ -33,5 +33,6 @@ slk huddle join '#channel' && slk huddle record out.wav --seconds 60 && slk hudd
 ## Sending
 
 Posting, reacting, editing, inviting and anything else other people can see is an
-external side effect. Show Alejo the exact destination and final text and get his
-confirmation immediately before running it.
+external side effect. When Alejo's request already says where to post and what, do it.
+Otherwise show him the exact destination and final text and get his confirmation
+immediately before running it.
