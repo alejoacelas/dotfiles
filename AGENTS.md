@@ -22,6 +22,9 @@ unless noted: `exa-pp-cli` uses item `EXA_API_KEY — 2026-09-life-wiki`
 token: with the bot token also set it calls Slack as the bot, which is in almost no channels
 and cannot search.
 
+`bin/typeform` reads `TYPEFORM_TOKEN`, or fetches it with `op-agent` from account
+`my.1password.com`, vault `mac-agents`, item `Typeform API token`, field `credential`.
+
 Archive all files retired from dotfiles in `~/best/archive/2026-11/systems/dotfiles/`.
 
 `codex/config.toml` is the one Codex configuration; Codex writes changes such as

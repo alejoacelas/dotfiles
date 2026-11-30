@@ -126,6 +126,7 @@ git -C "$DOTFILES" config core.hooksPath hooks
 link bin/proj "$HOME/.local/bin/proj"
 link bin/op-agent "$HOME/.local/bin/op-agent"
 link bin/agent-chrome "$HOME/.local/bin/agent-chrome"
+link bin/typeform "$HOME/.local/bin/typeform"
 link skills/summarize-call/scripts/granola.py "$HOME/.local/bin/granola"
 link warp/keybindings.yaml "$HOME/.warp/keybindings.yaml"
 

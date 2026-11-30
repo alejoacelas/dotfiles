@@ -1,0 +1,805 @@
+#!/usr/bin/env python3
+"""typeform: use Typeform's REST API (https://api.typeform.com) from the command line.
+
+The token comes from TYPEFORM_TOKEN or, when that is unset, from 1Password through
+op-agent (op://mac-agents/Typeform API token/credential). The token is never printed.
+
+  typeform me
+  typeform forms list|get|create|quick|update|patch|delete
+  typeform responses list|export|delete
+  typeform workspaces|themes|images list|get|create|update|delete  (themes also patch)
+  typeform webhooks list|get|create|update|delete
+  typeform api <METHOD> <path> [--data FILE|-] [--query k=v]
+
+Every command takes --json for raw JSON output and --help for its options. Commands that
+take a JSON body read it from a file, or from stdin when the file is "-" or omitted.
+Deletes need --yes. API errors print the HTTP status and Typeform's message and exit 1.
+"""
+
+import argparse
+import base64
+import csv
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+API = os.environ.get("TYPEFORM_API_URL", "https://api.typeform.com")
+TOKEN_REF = "op://mac-agents/Typeform API token/credential"
+FIELD_TYPES = (
+    "short_text long_text multiple_choice dropdown yes_no email number rating opinion_scale "
+    "date website phone_number legal file_upload ranking nps statement"
+).split()
+CHOICE_TYPES = {"multiple_choice", "dropdown", "ranking"}
+
+
+class ApiError(Exception):
+    pass
+
+
+# ---------- HTTP ----------
+
+_token = None
+
+
+def token():
+    global _token
+    if _token:
+        return _token
+    _token = os.environ.get("TYPEFORM_TOKEN", "").strip()
+    if _token:
+        return _token
+    op = shutil.which("op-agent")
+    if not op:
+        sys.exit("typeform: TYPEFORM_TOKEN is unset and op-agent is not on PATH")
+    r = subprocess.run([op, "read", TOKEN_REF], capture_output=True, text=True)
+    if r.returncode or not r.stdout.strip():
+        sys.exit(f"typeform: could not read {TOKEN_REF} with op-agent: {r.stderr.strip()}")
+    _token = r.stdout.strip()
+    return _token
+
+
+def request(method, path, body=None, query=None, raw=False):
+    """Call the API. Returns parsed JSON (or bytes when raw=True, or None for empty bodies)."""
+    url = path if path.startswith("http") else API + "/" + path.lstrip("/")
+    if query:
+        q = {k: v for k, v in query.items() if v is not None and v != ""}
+        if q:
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(q, doseq=True)
+    data = None
+    headers = {"Authorization": f"Bearer {token()}", "Accept": "application/json",
+               "User-Agent": "typeform-cli"}
+    if body is not None:
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method.upper(), headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            content = resp.read()
+    except urllib.error.HTTPError as e:
+        raise ApiError(describe_error(e)) from None
+    except urllib.error.URLError as e:
+        raise ApiError(f"cannot reach {API}: {e.reason}") from None
+    if raw:
+        return content
+    if not content.strip():
+        return None
+    try:
+        return json.loads(content)
+    except ValueError:
+        return content.decode(errors="replace")
+
+
+def describe_error(e):
+    text = e.read().decode(errors="replace")
+    msg = text.strip()
+    try:
+        j = json.loads(text)
+        parts = [j.get("code"), j.get("description") or j.get("message")]
+        msg = ": ".join(p for p in parts if p) or msg
+        for d in j.get("details") or []:
+            msg += f"\n  {d.get('field', '')} {d.get('code', '')}: {d.get('description', '')}".rstrip()
+    except (ValueError, AttributeError):
+        pass
+    hint = ""
+    if "INSUFFICIENT_PERMISSIONS" in msg:
+        hint = "\n  (the token lacks the scope this call needs; see https://www.typeform.com/developers/get-started/scopes/)"
+    elif "AUTHENTICATION_FAILED" in msg:
+        hint = "\n  (the token is invalid or revoked; check TYPEFORM_TOKEN or " + TOKEN_REF + ")"
+    reason = e.reason or http.client.responses.get(e.code, "")
+    return f"HTTP {e.code} {reason}: {msg or '(no body)'}{hint}"
+
+
+def paged(path, query, key="items", page_size=200):
+    """Yield every item of a page-numbered list endpoint."""
+    page = 1
+    while True:
+        r = request("GET", path, query={**query, "page": page, "page_size": page_size})
+        items = r.get(key, []) if isinstance(r, dict) else r
+        yield from items
+        if not isinstance(r, dict) or page >= (r.get("page_count") or 1) or not items:
+            return
+        page += 1
+
+
+# ---------- input / output ----------
+
+def read_json(src):
+    """Read JSON from a file path, or stdin when src is None or '-'."""
+    if src in (None, "-"):
+        if sys.stdin.isatty():
+            sys.exit("typeform: expected JSON on stdin (or pass a file)")
+        text = sys.stdin.read()
+    else:
+        text = Path(src).read_text()
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        sys.exit(f"typeform: invalid JSON in {src or 'stdin'}: {e}")
+
+
+def emit_json(obj):
+    json.dump(obj, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+def table(rows, cols):
+    """Print rows (dicts) as an aligned table with the given (header, key-or-function) columns."""
+    if not rows:
+        print("(none)")
+        return
+    cells = [[h for h, _ in cols]]
+    for r in rows:
+        line = []
+        for _, k in cols:
+            v = k(r) if callable(k) else dig(r, k)
+            v = "" if v is None else str(v)
+            line.append(v.replace("\n", " "))
+        cells.append(line)
+    width = [min(max(len(c[i]) for c in cells), 60) for i in range(len(cols))]
+    for n, line in enumerate(cells):
+        out = "  ".join((c if len(c) <= 60 else c[:57] + "...").ljust(w) for c, w in zip(line, width))
+        print(out.rstrip())
+        if n == 0:
+            print("  ".join("-" * w for w in width))
+
+
+def dig(obj, dotted):
+    for part in dotted.split("."):
+        if not isinstance(obj, dict):
+            return None
+        obj = obj.get(part)
+    return obj
+
+
+def show(args, obj, cols=None, rows=None, fields=None):
+    """--json prints obj; otherwise a table of rows, or key: value lines for fields."""
+    if args.json or (cols is None and fields is None):
+        emit_json(obj)
+    elif cols is not None:
+        table(rows if rows is not None else obj, cols)
+    else:
+        for label, k in fields:
+            v = k(obj) if callable(k) else dig(obj, k)
+            if v not in (None, "", [], {}):
+                print(f"{label + ':':<14} {v}")
+
+
+def done(args, message, obj=None):
+    if args.json:
+        emit_json(obj if obj is not None else {"ok": True, "message": message})
+    else:
+        print(message)
+
+
+def need_yes(args, what):
+    if not args.yes:
+        sys.exit(f"typeform: refusing to delete {what} without --yes")
+
+
+# ---------- me ----------
+
+def cmd_me(args):
+    show(args, request("GET", "/me"), fields=[("user_id", "user_id"), ("email", "email"),
+                                              ("alias", "alias"), ("language", "language")])
+
+
+# ---------- forms ----------
+
+FORM_COLS = [("id", "id"), ("title", "title"), ("type", "type"), ("workspace", "workspace_name"),
+             ("public", "settings.is_public"), ("updated", "last_updated_at"),
+             ("url", "_links.display")]
+
+
+def cmd_forms_list(args):
+    q = {"search": args.search, "workspace_id": args.workspace, "sort_by": args.sort_by,
+         "order_by": args.order_by}
+    if args.all:
+        items = list(paged("/forms", q))
+        obj = {"total_items": len(items), "items": items}
+    else:
+        obj = request("GET", "/forms", query={**q, "page": args.page, "page_size": args.page_size})
+        items = obj.get("items", [])
+    show(args, obj, FORM_COLS, items)
+
+
+def flatten_fields(fields):
+    for f in fields or []:
+        yield f
+        yield from flatten_fields(dig(f, "properties.fields"))
+
+
+def cmd_forms_get(args):
+    f = request("GET", f"/forms/{args.id}")
+    if args.json:
+        return emit_json(f)
+    show(args, f, fields=[("id", "id"), ("title", "title"), ("type", "type"),
+                          ("workspace", "workspace.href"), ("theme", "theme.href"),
+                          ("url", "_links.display"), ("public", "settings.is_public"),
+                          ("language", "settings.language")])
+    print("\nfields:")
+    table(list(flatten_fields(f.get("fields"))),
+          [("id", "id"), ("ref", "ref"), ("type", "type"), ("title", "title"),
+           ("required", "validations.required")])
+    if f.get("hidden"):
+        print("\nhidden fields: " + ", ".join(f["hidden"]))
+
+
+def form_created(args, f):
+    done(args, f"created form {f['id']}  {f['title']}  {dig(f, '_links.display')}", f)
+
+
+def cmd_forms_create(args):
+    form_created(args, request("POST", "/forms", read_json(args.file)))
+
+
+def parse_question(spec, n):
+    """'type:Title|choice|choice' -> a Typeform field. The type prefix defaults to short_text."""
+    kind, _, rest = spec.partition(":")
+    if kind not in FIELD_TYPES:
+        kind, rest = "short_text", spec
+    title, *choices = [p.strip() for p in rest.split("|")]
+    if not title:
+        sys.exit(f"typeform: question {n} has no title: {spec!r}")
+    field = {"title": title, "type": kind, "ref": f"q{n}", "properties": {}}
+    if kind in CHOICE_TYPES:
+        if not choices:
+            sys.exit(f"typeform: {kind} question {n} needs choices: 'type:Title|A|B'")
+        field["properties"] = {"choices": [{"label": c} for c in choices]}
+    elif choices:
+        sys.exit(f"typeform: only {', '.join(sorted(CHOICE_TYPES))} questions take choices")
+    if kind in ("rating", "opinion_scale"):
+        field["properties"] = {"steps": 5 if kind == "rating" else 10}
+    return field
+
+
+def cmd_forms_quick(args):
+    body = {"title": args.title,
+            "fields": [parse_question(q, i) for i, q in enumerate(args.question, 1)]}
+    for f in body["fields"]:
+        if args.required:
+            f["validations"] = {"required": True}
+    if args.workspace:
+        body["workspace"] = {"href": f"{API}/workspaces/{args.workspace}"}
+    if args.private:
+        body["settings"] = {"is_public": False}
+    form_created(args, request("POST", "/forms", body))
+
+
+def cmd_forms_update(args):
+    f = request("PUT", f"/forms/{args.id}", read_json(args.file))
+    done(args, f"replaced form {f['id']}  {f['title']}", f)
+
+
+def cmd_forms_patch(args):
+    ops = read_json(args.file)
+    if isinstance(ops, dict):
+        ops = [ops]
+    request("PATCH", f"/forms/{args.id}", ops)
+    done(args, f"patched form {args.id} ({len(ops)} operation(s))")
+
+
+def cmd_forms_delete(args):
+    need_yes(args, f"form {args.id}")
+    request("DELETE", f"/forms/{args.id}")
+    done(args, f"deleted form {args.id}")
+
+
+# ---------- responses ----------
+
+def api_time(value):
+    """Accept a plain date (YYYY-MM-DD) as midnight UTC; the API rejects bare dates."""
+    if value and len(value) == 10 and value[4] == "-" and value[7] == "-":
+        return value + "T00:00:00Z"
+    return value
+
+
+def response_query(args):
+    q = {"since": api_time(args.since), "until": api_time(args.until), "after": args.after, "before": args.before,
+         "query": args.query, "sort": args.sort, "response_type": args.response_type,
+         "fields": args.fields, "included_response_ids": args.ids}
+    if args.completed is not None:
+        q["completed"] = "true" if args.completed else "false"
+    return q
+
+
+def all_responses(form_id, q, page_size=None):
+    """Page through every response with the `before` token (newest first, the API's order)."""
+    out, before, size = [], q.get("before"), page_size or 1000
+    while True:
+        r = request("GET", f"/forms/{form_id}/responses", query={**q, "before": before, "page_size": size})
+        items = r.get("items", [])
+        out += items
+        if not items or len(items) < size:
+            return {"total_items": r.get("total_items"), "items": out}
+        before = items[-1]["token"]
+
+
+def answer_value(a):
+    t = a.get("type")
+    if t == "choice":
+        c = a.get("choice", {})
+        return c.get("label") or c.get("other")
+    if t == "choices":
+        c = a.get("choices", {})
+        return "; ".join((c.get("labels") or []) + ([c["other"]] if c.get("other") else []))
+    if t == "payment":
+        return json.dumps(a.get("payment"))
+    if t == "multi_format":
+        return json.dumps(a.get("multi_format"))
+    return a.get(t)
+
+
+def summarize(resp):
+    return " | ".join(f"{a['field'].get('ref') or a['field']['id']}={answer_value(a)}"
+                      for a in resp.get("answers") or [])
+
+
+RESPONSE_COLS = [("response_id", "response_id"), ("type", "response_type"),
+                 ("submitted", "submitted_at"), ("answers", summarize)]
+
+
+def cmd_responses_list(args):
+    q = response_query(args)
+    if args.all:
+        obj = all_responses(args.form, q, args.page_size)
+    else:
+        obj = request("GET", f"/forms/{args.form}/responses", query={**q, "page_size": args.page_size or 25})
+    show(args, obj, RESPONSE_COLS, obj.get("items", []))
+    sys.stdout.flush()
+    if not args.json and not args.all and obj.get("total_items", 0) > len(obj.get("items", [])):
+        print(f"\n{len(obj['items'])} of {obj['total_items']} shown; --all fetches every page",
+              file=sys.stderr)
+
+
+def cmd_responses_export(args):
+    q = response_query(args)
+    data = all_responses(args.form, q)
+    out = open(args.output, "w", newline="") if args.output else sys.stdout
+    try:
+        if args.format == "json":
+            json.dump(data, out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        else:
+            write_csv(args.form, data["items"], out)
+    finally:
+        if args.output:
+            out.close()
+    if args.output:
+        print(f"wrote {len(data['items'])} responses to {args.output}", file=sys.stderr)
+
+
+def write_csv(form_id, items, out):
+    """One row per response, one column per question in form order, then hidden fields."""
+    form = request("GET", f"/forms/{form_id}")
+    fields = [f for f in flatten_fields(form.get("fields")) if f.get("type") != "group"]
+    known = {f["id"] for f in fields}
+    extra = []  # answers to fields no longer in the form
+    for r in items:
+        for a in r.get("answers") or []:
+            fid = a["field"]["id"]
+            if fid not in known:
+                known.add(fid)
+                extra.append({"id": fid, "title": a["field"].get("ref") or fid})
+    fields += extra
+    hidden = sorted({k for r in items for k in (r.get("hidden") or {})} | set(form.get("hidden") or []))
+    variables = sorted({v["key"] for r in items for v in (r.get("variables") or [])})
+    w = csv.writer(out)
+    w.writerow(["response_id", "response_type", "landed_at", "submitted_at"]
+               + [f.get("title", f["id"]) for f in fields] + hidden + variables)
+    for r in items:
+        ans = {a["field"]["id"]: answer_value(a) for a in r.get("answers") or []}
+        var = {v["key"]: v.get(v.get("type"), "") for v in r.get("variables") or []}
+        w.writerow([r.get("response_id"), r.get("response_type"), r.get("landed_at"), r.get("submitted_at")]
+                   + [ans.get(f["id"], "") for f in fields]
+                   + [(r.get("hidden") or {}).get(h, "") for h in hidden]
+                   + [var.get(v, "") for v in variables])
+
+
+def cmd_responses_delete(args):
+    need_yes(args, f"{len(args.ids)} response(s) of form {args.form}")
+    request("DELETE", f"/forms/{args.form}/responses",
+            query={"included_response_ids": ",".join(args.ids)})
+    done(args, f"deleted {len(args.ids)} response(s) of form {args.form}")
+
+
+# ---------- workspaces ----------
+
+WS_COLS = [("id", "id"), ("name", "name"), ("forms", "forms.count"), ("default", "default"),
+           ("shared", "shared")]
+
+
+def cmd_workspaces_list(args):
+    q = {"search": args.search}
+    items = list(paged("/workspaces", q))
+    show(args, {"total_items": len(items), "items": items}, WS_COLS, items)
+
+
+def cmd_workspaces_get(args):
+    show(args, request("GET", f"/workspaces/{args.id}"),
+         fields=[(h, k) for h, k in WS_COLS] + [("account", "account_id")])
+
+
+def cmd_workspaces_create(args):
+    w = request("POST", "/workspaces", {"name": args.name})
+    done(args, f"created workspace {w['id']}  {w['name']}", w)
+
+
+def cmd_workspaces_update(args):
+    if args.name:
+        ops = [{"op": "replace", "path": "/name", "value": args.name}]
+    elif args.file:
+        ops = read_json(args.file)
+    else:
+        sys.exit("typeform: pass --name or --data with JSON Patch operations")
+    request("PATCH", f"/workspaces/{args.id}", ops)
+    done(args, f"updated workspace {args.id}")
+
+
+def cmd_workspaces_delete(args):
+    need_yes(args, f"workspace {args.id}")
+    request("DELETE", f"/workspaces/{args.id}")
+    done(args, f"deleted workspace {args.id}")
+
+
+# ---------- themes ----------
+
+THEME_COLS = [("id", "id"), ("name", "name"), ("visibility", "visibility"), ("font", "font"),
+              ("background", "colors.background"), ("button", "colors.button"),
+              ("updated", "updated_at")]
+
+
+def cmd_themes_list(args):
+    items = list(paged("/themes", {}))
+    show(args, {"total_items": len(items), "items": items}, THEME_COLS, items)
+
+
+def cmd_themes_get(args):
+    show(args, request("GET", f"/themes/{args.id}"), fields=THEME_COLS)
+
+
+def cmd_themes_create(args):
+    t = request("POST", "/themes", read_json(args.file))
+    done(args, f"created theme {t['id']}  {t['name']}", t)
+
+
+def cmd_themes_update(args):
+    t = request("PUT", f"/themes/{args.id}", read_json(args.file))
+    done(args, f"replaced theme {args.id}", t)
+
+
+def cmd_themes_patch(args):
+    t = request("PATCH", f"/themes/{args.id}", read_json(args.file))
+    done(args, f"patched theme {args.id}", t)
+
+
+def cmd_themes_delete(args):
+    need_yes(args, f"theme {args.id}")
+    request("DELETE", f"/themes/{args.id}")
+    done(args, f"deleted theme {args.id}")
+
+
+# ---------- images ----------
+
+IMAGE_COLS = [("id", "id"), ("file_name", "file_name"), ("src", "src")]
+
+
+def cmd_images_list(args):
+    items = request("GET", "/images")
+    show(args, items, IMAGE_COLS, items)
+
+
+def cmd_images_get(args):
+    show(args, request("GET", f"/images/{args.id}"),
+         fields=IMAGE_COLS + [("width", "width"), ("height", "height"), ("media_type", "media_type")])
+
+
+def cmd_images_create(args):
+    if bool(args.file) == bool(args.url):
+        sys.exit("typeform: pass exactly one of --file or --url")
+    if args.file:
+        p = Path(args.file)
+        body = {"image": base64.b64encode(p.read_bytes()).decode(), "file_name": args.name or p.name}
+    else:
+        body = {"url": args.url, "file_name": args.name or Path(urllib.parse.urlparse(args.url).path).name or "image"}
+    i = request("POST", "/images", body)
+    done(args, f"created image {i['id']}  {i.get('src')}", i)
+
+
+def cmd_images_delete(args):
+    need_yes(args, f"image {args.id}")
+    request("DELETE", f"/images/{args.id}")
+    done(args, f"deleted image {args.id}")
+
+
+# ---------- webhooks ----------
+
+HOOK_COLS = [("tag", "tag"), ("url", "url"), ("enabled", "enabled"), ("verify_ssl", "verify_ssl"),
+             ("updated", "updated_at")]
+
+
+def cmd_webhooks_list(args):
+    r = request("GET", f"/forms/{args.form}/webhooks")
+    show(args, r, HOOK_COLS, r.get("items", []))
+
+
+def cmd_webhooks_get(args):
+    show(args, request("GET", f"/forms/{args.form}/webhooks/{args.tag}"), fields=HOOK_COLS)
+
+
+def hook_body(args, base):
+    body = {k: base[k] for k in ("url", "enabled", "secret", "verify_ssl", "event_types") if k in base}
+    if args.url:
+        body["url"] = args.url
+    if args.enabled is not None:
+        body["enabled"] = args.enabled
+    if args.secret is not None:
+        body["secret"] = args.secret
+    if args.verify_ssl is not None:
+        body["verify_ssl"] = args.verify_ssl
+    if "url" not in body:
+        sys.exit("typeform: --url is required")
+    return body
+
+
+def cmd_webhooks_create(args):
+    if args.enabled is None:
+        args.enabled = True
+    h = request("PUT", f"/forms/{args.form}/webhooks/{args.tag}", hook_body(args, {}))
+    done(args, f"saved webhook {args.tag} on form {args.form} -> {h.get('url')}", h)
+
+
+def cmd_webhooks_update(args):
+    base = request("GET", f"/forms/{args.form}/webhooks/{args.tag}")
+    h = request("PUT", f"/forms/{args.form}/webhooks/{args.tag}", hook_body(args, base))
+    done(args, f"updated webhook {args.tag} on form {args.form}", h)
+
+
+def cmd_webhooks_delete(args):
+    need_yes(args, f"webhook {args.tag} of form {args.form}")
+    request("DELETE", f"/forms/{args.form}/webhooks/{args.tag}")
+    done(args, f"deleted webhook {args.tag} of form {args.form}")
+
+
+# ---------- raw ----------
+
+def cmd_api(args):
+    body = None
+    if args.data:
+        body = read_json(args.data)
+    q = {}
+    for kv in args.query or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            sys.exit(f"typeform: --query takes key=value, got {kv!r}")
+        q.setdefault(k, []).append(v)
+    r = request(args.method, args.path, body, q, raw=args.raw)
+    if args.raw:
+        sys.stdout.buffer.write(r)
+    elif r is None:
+        done(args, f"{args.method.upper()} {args.path}: ok (empty response)")
+    elif isinstance(r, str):
+        print(r)
+    else:
+        emit_json(r)
+
+
+# ---------- argument parsing ----------
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="print the raw JSON instead of a table")
+    yes = argparse.ArgumentParser(add_help=False)
+    yes.add_argument("--yes", action="store_true", help="confirm the deletion")
+
+    p = argparse.ArgumentParser(prog="typeform", parents=[common], description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    top = p.add_subparsers(dest="group", metavar="<command>", required=True)
+
+    def group(name, help_):
+        g = top.add_parser(name, help=help_, description=help_)
+        return g.add_subparsers(dest="action", metavar="<action>", required=True)
+
+    def cmd(sub, name, fn, help_, *parents):
+        c = sub.add_parser(name, help=help_, description=help_, parents=[common, *parents])
+        c.set_defaults(fn=fn)
+        return c
+
+    def body_arg(c, what="JSON body"):
+        c.add_argument("file", nargs="?", help=f"file holding the {what}; '-' or omitted reads stdin")
+
+    c = top.add_parser("me", help="show the account the token belongs to", parents=[common])
+    c.set_defaults(fn=cmd_me)
+
+    # forms
+    s = group("forms", "list, read, create, change and delete forms")
+    c = cmd(s, "list", cmd_forms_list, "list forms")
+    c.add_argument("--search", help="only forms whose title contains this text")
+    c.add_argument("--workspace", help="only forms in this workspace id")
+    c.add_argument("--sort-by", choices=["created_at", "last_updated_at"])
+    c.add_argument("--order-by", choices=["asc", "desc"])
+    c.add_argument("--page", type=int, default=1)
+    c.add_argument("--page-size", type=int, default=50, help="up to 200 (default 50)")
+    c.add_argument("--all", action="store_true", help="fetch every page")
+    c = cmd(s, "get", cmd_forms_get, "show a form and its fields (--json for the full definition)")
+    c.add_argument("id")
+    c = cmd(s, "create", cmd_forms_create, "create a form from a JSON definition")
+    body_arg(c, "form definition")
+    c = cmd(s, "quick", cmd_forms_quick, "create a simple form from flags",)
+    c.epilog = ("Question format: 'type:Title', or 'type:Title|Choice A|Choice B' for "
+                f"{', '.join(sorted(CHOICE_TYPES))}. The type defaults to short_text. Types: "
+                + ", ".join(FIELD_TYPES) + ".\nExample: typeform forms quick --title Survey "
+                "-q 'long_text:What went well?' -q 'multiple_choice:Rate it|Good|Bad' -q 'email:Your email'")
+    c.add_argument("--title", required=True)
+    c.add_argument("-q", "--question", action="append", required=True, help="repeat for each question")
+    c.add_argument("--required", action="store_true", help="make every question required")
+    c.add_argument("--workspace", help="workspace id (default: the account's default)")
+    c.add_argument("--private", action="store_true", help="create the form unpublished (is_public false)")
+    c = cmd(s, "update", cmd_forms_update, "replace a whole form definition (PUT); fields left out are removed")
+    c.add_argument("id")
+    body_arg(c, "full form definition")
+    c = cmd(s, "patch", cmd_forms_patch,
+            "change parts of a form (PATCH) with JSON Patch operations, e.g. "
+            "[{\"op\":\"replace\",\"path\":\"/title\",\"value\":\"New\"}]")
+    c.add_argument("id")
+    body_arg(c, "operations")
+    c = cmd(s, "delete", cmd_forms_delete, "delete a form and all its responses", yes)
+    c.add_argument("id")
+
+    # responses
+    s = group("responses", "list, export and delete a form's responses")
+
+    def response_filters(c):
+        c.add_argument("form", help="form id")
+        c.add_argument("--since", help="submitted after this time: YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ or Unix seconds (UTC)")
+        c.add_argument("--until", help="submitted before this time, same formats as --since")
+        c.add_argument("--after", help="responses after this token")
+        c.add_argument("--before", help="responses before this token")
+        g = c.add_mutually_exclusive_group()
+        g.add_argument("--completed", dest="completed", action="store_true", default=None,
+                       help="only submitted responses")
+        g.add_argument("--partial", dest="completed", action="store_false",
+                       help="only unfinished responses")
+        c.add_argument("--response-type", help="comma list of started, partial, completed")
+        c.add_argument("--query", help="only responses containing this text")
+        c.add_argument("--fields", help="comma list of field ids to include answers for")
+        c.add_argument("--ids", help="comma list of response ids to fetch")
+        c.add_argument("--sort", help="e.g. submitted_at,desc")
+
+    c = cmd(s, "list", cmd_responses_list, "list responses")
+    response_filters(c)
+    c.add_argument("--page-size", type=int, help="up to 1000 (default 25; with --all, 1000 per request)")
+    c.add_argument("--all", action="store_true", help="page through every response")
+    c = cmd(s, "export", cmd_responses_export, "export every matching response as JSON or CSV")
+    response_filters(c)
+    c.add_argument("--format", choices=["json", "csv"], default="csv")
+    c.add_argument("-o", "--output", help="file to write (default stdout)")
+    c = cmd(s, "delete", cmd_responses_delete, "delete responses by id", yes)
+    c.add_argument("form", help="form id")
+    c.add_argument("ids", nargs="+", metavar="response_id")
+
+    # workspaces
+    s = group("workspaces", "list, read, create, rename and delete workspaces")
+    c = cmd(s, "list", cmd_workspaces_list, "list workspaces")
+    c.add_argument("--search")
+    c = cmd(s, "get", cmd_workspaces_get, "show a workspace")
+    c.add_argument("id")
+    c = cmd(s, "create", cmd_workspaces_create, "create a workspace")
+    c.add_argument("--name", required=True)
+    c = cmd(s, "update", cmd_workspaces_update, "rename a workspace, or apply JSON Patch operations")
+    c.add_argument("id")
+    c.add_argument("--name")
+    c.add_argument("--data", dest="file", help="file ('-' for stdin) with JSON Patch operations")
+    c = cmd(s, "delete", cmd_workspaces_delete, "delete a workspace", yes)
+    c.add_argument("id")
+
+    # themes
+    s = group("themes", "list, read, create, change and delete themes")
+    cmd(s, "list", cmd_themes_list, "list themes")
+    c = cmd(s, "get", cmd_themes_get, "show a theme")
+    c.add_argument("id")
+    c = cmd(s, "create", cmd_themes_create, "create a theme from JSON")
+    body_arg(c, "theme")
+    c = cmd(s, "update", cmd_themes_update, "replace a theme (PUT)")
+    c.add_argument("id")
+    body_arg(c, "full theme")
+    c = cmd(s, "patch", cmd_themes_patch, "change parts of a theme (PATCH)")
+    c.add_argument("id")
+    body_arg(c, "partial theme")
+    c = cmd(s, "delete", cmd_themes_delete, "delete a theme", yes)
+    c.add_argument("id")
+
+    # images
+    s = group("images", "list, read, upload and delete images")
+    cmd(s, "list", cmd_images_list, "list images")
+    c = cmd(s, "get", cmd_images_get, "show an image's details")
+    c.add_argument("id")
+    c = cmd(s, "create", cmd_images_create, "upload an image from a file or URL")
+    c.add_argument("--file")
+    c.add_argument("--url")
+    c.add_argument("--name", help="file name to store (default: from the file or URL)")
+    c = cmd(s, "delete", cmd_images_delete, "delete an image", yes)
+    c.add_argument("id")
+
+    # webhooks
+    s = group("webhooks", "list, read, create, change and delete a form's webhooks")
+    c = cmd(s, "list", cmd_webhooks_list, "list a form's webhooks")
+    c.add_argument("form")
+    c = cmd(s, "get", cmd_webhooks_get, "show a webhook")
+    c.add_argument("form")
+    c.add_argument("tag")
+
+    def hook_opts(c):
+        c.add_argument("form")
+        c.add_argument("tag", help="the webhook's name")
+        c.add_argument("--url")
+        g = c.add_mutually_exclusive_group()
+        g.add_argument("--enable", dest="enabled", action="store_true", default=None)
+        g.add_argument("--disable", dest="enabled", action="store_false")
+        c.add_argument("--secret", help="secret used to sign payloads")
+        g = c.add_mutually_exclusive_group()
+        g.add_argument("--verify-ssl", dest="verify_ssl", action="store_true", default=None)
+        g.add_argument("--no-verify-ssl", dest="verify_ssl", action="store_false")
+
+    hook_opts(cmd(s, "create", cmd_webhooks_create, "create a webhook (enabled unless --disable); needs --url"))
+    hook_opts(cmd(s, "update", cmd_webhooks_update, "change a webhook; unspecified settings stay"))
+    c = cmd(s, "delete", cmd_webhooks_delete, "delete a webhook", yes)
+    c.add_argument("form")
+    c.add_argument("tag")
+
+    # raw
+    c = top.add_parser("api", help="call any endpoint: typeform api <METHOD> <path>",
+                       description="Call any API endpoint and print the JSON response. "
+                       "Example: typeform api GET /forms/abc123/messages",
+                       parents=[common])
+    c.set_defaults(fn=cmd_api)
+    c.add_argument("method", help="GET, POST, PUT, PATCH or DELETE")
+    c.add_argument("path", help="path such as /forms or a full https://api.typeform.com URL")
+    c.add_argument("--data", help="JSON body file, or '-' for stdin")
+    c.add_argument("--query", action="append", help="query parameter key=value; repeatable")
+    c.add_argument("--raw", action="store_true", help="write the response bytes unparsed (e.g. files)")
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
+    args.json = getattr(args, "json", False)
+    try:
+        args.fn(args)
+    except ApiError as e:
+        sys.exit(f"typeform: {e}")
+    except BrokenPipeError:
+        pass
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
