@@ -12,7 +12,8 @@ does, with Alejo's browser session. `slk --help` lists every command; each comma
 - **Workspace:** AI Uplift by default. Others: `slk -w <subdomain> …`; `slk auth workspaces`
   lists them. Alejo left Impact Ops: read its history only when he asks, never send there.
   Its account (`-w impactopsworkspace`) is also the second test user for slk tests.
-- **Auth:** `slk auth` shows who you are. If calls fail with `invalid_auth`, run
+- **Auth:** `slk auth` shows who you are. Every error prints Slack's error code and a
+  `hint` with the next step. Exit code 3 means the saved session stopped working: run
   `slk auth refresh` on the Mac (it reads fresh tokens from the agent Chrome), then retry.
 - **Read-only:** set `SLK_READONLY=1` to make slk refuse anything that changes Slack.
 - **Anything without a command:** `slk call <method> key=value …`. The method list with
