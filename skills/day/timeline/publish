@@ -3,7 +3,8 @@
 # https://agent-server.tail622085.ts.net/day (tailnet only). Run by launchd every hour; safe to run by hand.
 # First pulls dotfiles and clerk (bin/pull-agent-repos), so pushed fixes to Mac scripts arrive within the hour.
 # Also copies the last 3 days of Chrome history (chrome_export.py) to /srv/agent-share/chrome-history/ on the
-# server, for clerk's desk-links job; a failure there doesn't stop the timeline.
+# server, for clerk's desk-links job, and BB threads and the Later activity log (bb_export.py) to
+# /srv/agent-share/bb/, since server agents hold no BB credential; a failure in either doesn't stop the rest.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 "$here/../../../bin/pull-agent-repos" || true
@@ -19,3 +20,10 @@ python3 "$here/chrome_export.py" --days 3 > "$tmp" \
   && date -u +"%Y-%m-%dT%H:%M:%SZ chrome history copied" \
   || echo "chrome history copy failed" >&2
 rm -f "$tmp"
+bb_out="$HOME/.local/share/bb-export/out"
+python3 "$here/bb_export.py" --out "$bb_out" \
+  && ssh agent-server 'mkdir -p /srv/agent-share/bb/threads && chgrp -R agent /srv/agent-share/bb && chmod 2750 /srv/agent-share/bb /srv/agent-share/bb/threads' \
+  && rsync -rlt --delete --exclude '*.tmp' "$bb_out/" agent-server:/srv/agent-share/bb/ \
+  && ssh agent-server 'find /srv/agent-share/bb -type f -exec chmod 640 {} +' \
+  && date -u +"%Y-%m-%dT%H:%M:%SZ bb threads copied" \
+  || echo "bb threads copy failed" >&2
