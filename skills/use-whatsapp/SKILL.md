@@ -28,7 +28,8 @@ match what he sees; on the server, from the archive alone, so more show as raw i
 
 Know its gaps before saying something wasn't said:
 
-- Some messages arrive but can't be decrypted, mostly in groups. `--gaps` shows them
+- Some messages arrive but can't be decrypted, in direct chats as well as groups (about
+  1 in 10 in early Dec 2026). `--gaps` shows them
   as `[couldn't decrypt]` with the sender and time, so an answer can say a message
   exists that the archive can't read.
 - It missed 6–9 Nov and 1–4 Dec 2026, when the receiver wasn't working.
