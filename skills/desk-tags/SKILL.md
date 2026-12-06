@@ -8,7 +8,7 @@ description: Create, change, merge or check the purpose tags that desk items car
 A desk tag is an ongoing purpose Alejo gives time to. It is defined by a `Purpose:` line
 near the top of an undated folder's `AGENTS.md` (right under its title), plus a `Tag:`
 line when the tag's name differs from the folder's. Desk items carry tags in their
-`projects:` field; clerk on the agent server applies them with Haiku.
+`projects:` field; clerk on the agent server applies them with Sonnet.
 
 The server has no copy of `work/` or `personal/`, so `scripts/purposes.py` writes the
 tags into `~/best/systems/desk/tags.json`, which clerk reads. Run it after any change to a
@@ -46,7 +46,7 @@ Before keeping a new or changed line, test it:
 cd ~/best/systems/dotfiles/skills/desk-tags/scripts
 python3 purposes.py    # refresh desk/tags.json
 python3 sample.py      # stratified sample of recent desk items into $DESK_TAGS_OUT (default /tmp/desk-tags)
-python3 tag.py         # Haiku via `claude -p` on Alejo's subscription
+python3 tag.py         # Sonnet via `claude -p` on Alejo's subscription
 python3 build.py       # review page; inside BB also written to thread storage as reports/desk-tags.html
 ```
 
