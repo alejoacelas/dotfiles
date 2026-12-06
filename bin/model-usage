@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Print how much of each model subscription is used: Gemini (Antigravity), Codex, Claude.
+
+One row per account and limit window: provider, account, window, % used, reset time.
+A source that can't be read prints an error row instead of being skipped.
+"""
+import json, subprocess, sys
+from datetime import datetime, timezone
+
+
+def run(cmd, timeout=90):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    return r.stdout
+
+
+def when(ts):
+    if ts in (None, "", 0) or str(ts).startswith("1970"):
+        return "-"
+    if isinstance(ts, (int, float)):
+        d = datetime.fromtimestamp(ts / 1000, timezone.utc)
+    else:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return d.astimezone().strftime("%a %d %b %H:%M")
+
+
+rows = []
+
+
+def gemini():
+    out = json.loads(run(["agy", "usage", "--json"]))
+    for line in out["response"].strip().splitlines():
+        group, window, remaining, reset = line.split("\t")
+        used = 100 - int(remaining.rstrip("%"))
+        rows.append(("antigravity", group, window.replace(" Remaining", ""), used, when(reset)))
+
+
+def machine():
+    out = json.loads(run(["bb", "settings", "usage", "--json"]))
+    for name, acct in out.items():
+        if acct.get("status") != "ok":
+            continue
+        label = f"{acct.get('accountEmail')} ({acct.get('planLabel')}, this Mac's login)"
+        for w in acct.get("windows", []):
+            rows.append((name, label, w["label"], w["usedPercent"], when(w.get("resetsAt"))))
+
+
+def pool():
+    out = json.loads(run(["bb", "pool", "account", "list", "--json"]))
+    for a in out["accounts"]:
+        if not a.get("enabled"):
+            continue
+        label = f"{a['email']} (pool: {a['label']}, priority {a['priority']}, {a['status']})"
+        for w in a.get("limitWindows") or []:
+            name = {300: "5-hour", 10080: "Weekly"}.get(w["windowMinutes"], f"{w['windowMinutes']} min")
+            rows.append((f"{a['provider']}-pool", label, name, round(w["utilization"] * 100), when(w.get("resetAt"))))
+        for fam, w in (a.get("familyWeekly") or {}).items():
+            if w:
+                rows.append((f"{a['provider']}-pool", label, f"Weekly {fam}", round(w["utilization"] * 100), when(w.get("resetAt"))))
+
+
+for source in (gemini, machine, pool):
+    try:
+        source()
+    except Exception as e:  # report the unreadable source instead of hiding it
+        rows.append((source.__name__, "ERROR", str(e), "", ""))
+
+if "--json" in sys.argv:
+    print(json.dumps([dict(zip(("provider", "account", "window", "used_percent", "resets"), r)) for r in rows], indent=1))
+else:
+    for r in rows:
+        used = f"{r[3]}%" if r[3] != "" else ""
+        print(f"{r[0]:<12} {used:>5}  {r[2]:<20} resets {r[4]:<16} {r[1]}")
