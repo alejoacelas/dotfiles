@@ -1,4 +1,4 @@
-"""focus.py: read where Alejo's keyboard focus was in BB, for activity.py and timeline/collect.py.
+"""focus.py: read where Alejo's keyboard focus was in BB, for activity.py and the day timeline's collect.py.
 
 The Later plugin (~/best/systems/bb-plugin) writes the log: one "view" line whenever what a BB window shows
 changes, repeated every minute while it stays the same. Umi and Umi Next kept their own focus logs until

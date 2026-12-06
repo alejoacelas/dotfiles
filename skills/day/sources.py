@@ -1,4 +1,4 @@
-"""sources.py: readers shared by activity.py, timeline/collect.py and timeline/chrome_export.py. Read-only."""
+"""sources.py: readers shared by activity.py and the day timeline (~/best/systems/day-timeline). Read-only."""
 import datetime as dt
 import json
 import os
