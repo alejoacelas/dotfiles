@@ -124,6 +124,7 @@ When opening any Claude Code or Codex session, use
 restricted permissions.
 
 Reach Gmail, Drive, Docs and Calendar with `gog`, Slack with the `use-slack` skill,
+Signal, WhatsApp and Telegram with the `messages` skill,
 Granola with `granola`, Asana with `dharma`, Typeform with `typeform` and Exa search
 with `exa-pp-cli websearch` and `contents`. Calls already filed are tidied in
 `systems/desk/comms/`; use `granola` for unfiled calls and raw transcripts. Ask before
