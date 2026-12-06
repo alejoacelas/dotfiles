@@ -40,7 +40,7 @@ def chrome_visits(folder, start, end=None):
 
 
 def best_project(best, path):
-    """The project under ~/best that `path` is in, named by its top folder and child: work/coaching,
+    """The project under ~/best that `path` is in, named by its top folder and child: work/calls,
     systems/projects/2026-11-22-claude-rotate, orgs/aim/2026-10-novah-demo, archive/x. Worktrees count
     as their main checkout. None outside ~/best."""
     path = re.split(r"/\.(?:claude/)?worktrees/", path)[0]
