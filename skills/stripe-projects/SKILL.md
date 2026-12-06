@@ -15,9 +15,11 @@ Choose the work needed for the request:
   `stripe projects catalog --json`. Report alternatives if the service is absent.
 - **Inspect or reuse resources:** `stripe projects status --json` in the app
   directory, or `stripe projects list --json` to find existing projects.
-- **Provision:** select the app's existing project, then run
-  `stripe projects add <provider>/<service>`. Use `link <provider>` when an
-  existing provider account needs connecting.
+- **Provision:** first check 1Password for a key Alejo already has for that service
+  and offer it. Otherwise select the app's existing project, then run
+  `stripe projects add <provider>/<service>`; a paid service run without a terminal
+  also needs `--confirm-paid-service`. Use `link <provider>` when an existing provider
+  account needs connecting.
 
 A project groups an app's resources. Create one only when the app needs its own
 resource group: run `stripe projects init --preflight --json`, resolve reported
@@ -36,7 +38,10 @@ purposes and 1Password account, vault, item, and field in the project's `AGENTS.
 Keep secret values out of command output and chat.
 
 Apply confirmation flags to choices already authorized by the user. Follow the
-CLI's remedy for authentication and eligibility failures. Verify provisioning
+CLI's remedy for authentication and eligibility failures. If `status` still says
+`NOT_AUTHENTICATED` after `stripe login` (the agent's shell can land on a test-mode
+account or an expired live key), have Alejo run the `init` or `add` command in his own
+terminal. Verify provisioning
 with `status --json`; report the resource, tier, and variable names. Recommend
 additional services when the requested outcome needs them.
 
