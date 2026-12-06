@@ -97,6 +97,12 @@ changed. `proj <name>` run inside one creates the dated folder there; from `~/be
 it asks which. `proj orgs/<company>/<name>` creates an org folder, and a new org gets
 its own repository.
 
+An ongoing purpose I give time to is a desk tag. Its folder's `AGENTS.md` opens with
+`Purpose:`, one short sentence on what the work is for (not what the folder holds),
+and `Tag:` when the tag differs from the folder name. Folders serving the same purpose
+share one tag on their common parent. Dated projects get no tag until they become
+undated. People get no tag: desk's `people:` field covers them.
+
 A few folders inside are their own repositories, ignored by the one around them.
 Public project folders are copied to their own public repositories on every push,
 as listed in each repository's `.github/mirrors.txt`.
