@@ -9,10 +9,11 @@ Usage (installed on PATH as `granola`):
     granola search-transcripts <words...> [--participant X] [--from DATE] [--to DATE]
                               # where something was said; each argument is one alternative
     granola get <note_id>     # transcript of one meeting
+    granola note <note_id>    # a meeting's link, time, attendees and calendar invitees, as JSON
     granola recent [n]        # transcript of the nth most recent meeting (default: 1)
     granola check             # recent call, or the 5 most recent, as JSON
 
-Transcripts are saved under the skill-local data/transcripts/ directory.
+Transcripts print to stdout; redirect one to a scratch file when a later step needs it.
 """
 
 import os
@@ -28,7 +29,6 @@ from datetime import datetime, timezone
 # credential broker (http://127.0.0.1:8790/granola/v1); no key is needed then.
 PUBLIC_API_BASE = os.environ.get("GRANOLA_API_BASE", "https://public-api.granola.ai/v1")
 SKILL_DIR = Path(__file__).resolve().parent.parent
-TRANSCRIPTS_DIR = SKILL_DIR / "data" / "transcripts"
 RECENT_THRESHOLD_MINUTES = 30
 
 
@@ -311,19 +311,27 @@ def build_transcript(note_id: str) -> tuple[str, str, str]:
 
 
 def get_transcript(doc_id: str):
-    """Get and save the full transcript for a specific document."""
-    markdown, title, date_str = build_transcript(doc_id)
-
-    TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    filename = f"{date_str}-{slugify(title or 'untitled')}.md"
-    filepath = TRANSCRIPTS_DIR / filename
-
-    with open(filepath, 'w') as f:
-        f.write(markdown)
-
+    """Print the full transcript for a specific document."""
+    markdown, _title, _date = build_transcript(doc_id)
     print(markdown)
-    print(f"\n---\nTranscript saved to: {filepath}", file=sys.stderr)
+
+
+def note_details(note_id: str):
+    """Print what filing a call needs besides the transcript: link, time, people."""
+    note = public_get(f'/notes/{note_id}')
+    if not isinstance(note, dict) or 'id' not in note:
+        print(f"Error: Note not found: {note_id}", file=sys.stderr)
+        sys.exit(1)
+    event = note.get('calendar_event') or {}
+    print(json.dumps({
+        'id': note['id'],
+        'title': note.get('title'),
+        'web_url': note.get('web_url'),
+        'scheduled': event.get('scheduled_start_time') or note.get('created_at'),
+        'attendees': note.get('attendees') or [],
+        'invitees': event.get('invitees') or [],
+        'organiser': event.get('organiser'),
+    }, indent=1, ensure_ascii=False))
 
 
 def get_recent_transcript(n: int = 1):
@@ -344,6 +352,9 @@ def main():
         sys.exit(1)
 
     command = sys.argv[1]
+    if command in ('-h', '--help', 'help'):
+        print(__doc__)
+        return
 
     if command == 'check':
         check_recent()
@@ -354,6 +365,11 @@ def main():
             print("Error: Document ID required", file=sys.stderr)
             sys.exit(1)
         get_transcript(sys.argv[2])
+    elif command == 'note':
+        if len(sys.argv) < 3:
+            print("Error: Note ID required", file=sys.stderr)
+            sys.exit(1)
+        note_details(sys.argv[2])
     elif command == 'search':
         search('/notes/search', sys.argv[2:])
     elif command == 'search-transcripts':

@@ -1,7 +1,7 @@
 ---
 name: summarize-call
 description: >-
-  Fetch a Granola call transcript from the API, clean it, and file a tidied transcript plus a structured summary in ~/best/systems/desk, following that repository's AGENTS.md. Use when the user wants to pull, clean, summarize, or archive Granola calls — "summarise my call", "save my last Granola call", "archive these calls". Also the way to look up Granola: list recent meetings, search notes by keyword, participant or date, search transcripts for what was said, and read a transcript.
+  Fetch a Granola call transcript from the API, clean it, and file a tidied transcript plus a structured summary in ~/best/systems/desk, following that repository's AGENTS.md. Use when the user wants to pull, clean, summarize, or archive Granola calls — "summarise my call", "save my last Granola call", "archive these calls".
 ---
 
 # Granola call → tidied transcript + summary
@@ -17,8 +17,8 @@ minutes of a call ending it files the call in desk, creates the doc, shares it w
 participants and emails Alejo the doc with links he could share (Step 10) (`desk-pipeline/calls.py` and
 `desk-pipeline/jobs/call.md` in [clerk](https://github.com/alejoacelas/systems/tree/main/clerk), `~/best/systems/clerk`, which follow
 this file). Use this skill by hand as the fallback: for a call the server missed or failed
-on, or to redo one. First check that the call isn't filed already:
-`rg -l '^thread: <note id>' ~/best/systems/desk/comms`.
+on, or to redo one. First check that the call isn't filed already, on an up-to-date desk:
+`git -C ~/best/systems/desk pull -q --no-rebase && rg -l '^thread: <note id>' ~/best/systems/desk/comms`.
 
 Run this workflow from a session whose working directory is inside `~/best/systems/desk`.
 When triggered anywhere else, hand the job to a headless Claude started there and
@@ -49,7 +49,8 @@ Resolve this skill's directory from the `SKILL.md` you loaded and set
 `CALL_SKILL` to that absolute directory. Run archive operations from `~/best/systems/desk`;
 run the bundled helpers by their absolute paths as shown below. References are
 relative to this skill, not the working directory. Temporary transcripts and
-garble inventories stay in `$CALL_SKILL/data/`.
+garble inventories go in a scratch folder outside any repository (`SCRATCH=$(mktemp -d)`,
+or the one the server's job names).
 
 ## Setup (once)
 
@@ -71,34 +72,19 @@ python3 "$CALL_SKILL/scripts/granola.py" list [n]      # n most recent meetings 
 python3 "$CALL_SKILL/scripts/granola.py" check         # recent-call / selection JSON
 python3 "$CALL_SKILL/scripts/granola.py" get <doc_id>  # print transcript markdown for one call
 python3 "$CALL_SKILL/scripts/granola.py" recent [n]    # nth most recent transcript
+python3 "$CALL_SKILL/scripts/granola.py" note <doc_id> # link, time, attendees and calendar invitees as JSON
 python3 "$CALL_SKILL/scripts/granola.py" search [words...] [--participant X] [--from DATE] [--to DATE]
                                                        # notes by title, summary, participant or date
 python3 "$CALL_SKILL/scripts/granola.py" search-transcripts <words...> [--participant X] [--from DATE] [--to DATE]
                                                        # where something was said; each quoted argument is one alternative
 ```
 
-`get <doc_id>` prints the raw transcript to stdout (also saved under
-`$CALL_SKILL/data/transcripts/`). Speakers are `**Me**:` (the account holder, Alejandro)
+`get <doc_id>` prints the raw transcript to stdout. Speakers are `**Me**:` (the account holder, Alejandro)
 and `**Other**:` (everyone else).
 
-These commands are the default path for every call. But the public API index
-is sometimes incomplete: a call the app shows can be absent from `list`/
-`check` even though its summary and transcript exist server-side (verified —
-not an account, pagination, or folder issue; a Granola-side indexing gap).
-`GET /v1/notes/{id}` only takes `not_…` ids, so there is no way to reach such
-a note through the API using its desktop ID.
-
-When a call is missing, recover it yourself before involving the user:
-
-1. Ask for the note's share link (Granola app → copy link). The share page
-   HTML embeds the full summary unauthenticated (parse the `self.__next_f`
-   payload), but not the transcript.
-2. For the transcript, open the share link in Chrome with the claude-in-chrome
-   tools and read the transcript off the rendered page — it loads client-side
-   with the share token, which curl can't replay.
-3. If the browser extension isn't connected, ask the user to nudge the note in
-   the app (edit the title or regenerate the summary) to trigger a re-sync,
-   then re-run `list`; failing that, ask them to paste the transcript.
+A call the app shows can be missing from `list` and `check` for a while (a gap in
+Granola's index). Wait and run `list` again; if it stays missing, ask Alejo to edit the
+note's title in the app, which re-syncs it, or to paste the transcript.
 
 The API orders by `created_at`, which for calendar-scheduled calls is when the
 note was pre-created, not when the call happened.
@@ -165,8 +151,8 @@ order, stopping at the first hit:
    recently wrote from.
 2. The `emails:` field of their file in `~/best/systems/desk/people/`, when it lists one
    address.
-3. Granola's attendee list for the note (`GET /v1/notes/<id>` returns `attendees` and
-   `calendar_event.invitees`), then the calendar event for the call — its attendees' emails. Check the personal
+3. Granola's attendee list for the note (`granola.py note <id>` prints `attendees` and
+   `invitees`), then the calendar event for the call — its attendees' emails. Check the personal
    calendar first, then the Impact Ops one:
    ```bash
    gog -a alejoacelas@gmail.com -j calendar events --from <iso> --to <iso>
@@ -192,15 +178,13 @@ Two tabs, **Summary** then **Transcript** — the Docs API supports tabs now, so
 no more two-section single body. Pass `-a <email>` to every `gog` call, choosing
 by the call's context: Impact Ops → `alejo@impact-ops.org`, personal →
 `alejoacelas@gmail.com`; ask if unclear.
-Create archive docs with `gog`, not the Google Drive MCP `create_file` tool, so
-the chosen account owns them.
 For `alejoacelas@gmail.com`, pass `--parent 1VihJf2iQY6h1tSYDTuIW1bgqUi0OT5A8`, the
 Calls folder in My Drive, so the doc doesn't land loose in the Drive root.
 
 ### Step 5: Garble inventory, then tidied transcript
 
 Before writing the transcript, write a temporary garble inventory to
-`$CALL_SKILL/data/garbles/<YYYY-MM-DD>-<person>.md`: one line per span where the
+`$SCRATCH/garbles-<YYYY-MM-DD>-<person>.md`: one line per span where the
 transcription seems garbled — the raw text, plus the likely reading when one
 is guessable from the call itself.
 
@@ -215,7 +199,7 @@ garbles are fixed silently — no bracket note; only unresolved ones stay marked
 Save to `~/best/systems/desk/comms/<YYYY-MM>/<YYYY-MM-DD>-<slug>-trans.md`, opening with
 frontmatter that lists the other participants as `people:` slugs (and `projects:` when
 the call belongs to one), as `~/best/systems/desk/AGENTS.md` specifies, followed by
-`source: granola`, `thread: <Granola note id>` and `link: <the note's web_url>`. Create a
+`source: granola`, `thread: <Granola note id>` and `link: <the note's web_url, from granola.py note>`. Create a
 `people/<slug>.md` file for any participant who doesn't have one yet, with the email
 you found in Step 4.
 
