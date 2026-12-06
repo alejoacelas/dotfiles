@@ -11,15 +11,15 @@ description: Gather what Alejo did on a given day from agent sessions, BB's focu
    - Focus for the day in BB: total minutes of keyboard focus, first and last
      focus, and breaks of 30 minutes or more. Focus is the best measure of
      where his attention went. It comes from the Later plugin's activity log
-     (`bb later log-path`), which also records shortcuts and clicks. A BB
-     thread shows as a "BB thread" focus row under its folder's project; its
-     Claude session is counted among the scripted runs, since BB starts it.
-     Days before 27 Nov 2026, when he worked in Umi, have no focus.
+     (`bb later log-path`), which also records shortcuts and clicks. Days
+     before 27 Nov 2026, when he worked in Umi, have no focus.
    - Per project (the repository under `~/best`), largest focus first: agent
      sessions with their title, first and last prompt, focus minutes and the
-     agent's last summary ("ended with"); other focus, such as files, pages and
-     plain terminals; commits. Sessions in temporary folders and scripted
-     `claude -p` runs appear only as counts.
+     agent's last answer ("ended with"); other focus, such as BB threads he
+     only looked at; commits. Each BB thread he wrote in is one session ("Claude
+     in BB", "Codex in BB"); Claude Code and Codex sessions run outside BB show
+     as "Claude" or "Codex". BB threads he didn't write in, sessions in
+     temporary folders and scripted `claude -p` runs appear only as counts.
    - That day's page from the plans app: his priorities, then notes and his
      evening reflection.
    - Chrome history for every profile, by site, with page titles and rough time.

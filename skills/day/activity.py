@@ -2,8 +2,8 @@
 """activity.py: what Alejo did on one day, as a markdown timeline. Read-only.
 
 Usage: activity.py [YYYY-MM-DD | -N] [--json]   (default today; -1 is yesterday)
-Focus time in BB, then per project (top folder and child under ~/best): agent sessions (Claude Code,
-Codex) with their focus time and how they ended, other focus, commits. Then the plans app's day and
+Focus time in BB, then per project (top folder and child under ~/best): agent sessions (BB threads, and
+Claude Code or Codex run outside BB) with their focus time and how they ended, other focus, commits. Then the plans app's day and
 Chrome history for every profile. Prints markdown (or --json) to stdout and saves nothing.
 """
 import datetime as dt
@@ -16,6 +16,7 @@ from collections import defaultdict
 from urllib.parse import urlparse
 
 import focus as focuslog
+from bbthreads import all_threads, conversation, provider_session, thread_log
 from sources import best_project, chrome_profiles, chrome_visits, git_repos, is_noise
 
 HOME = os.path.expanduser("~")
@@ -60,11 +61,48 @@ def where(cwd):
     return cwd.replace(BEST + "/", "").replace(HOME, "~") if cwd else "?"
 
 
-def claude_sessions():
-    """Interactive sessions, plus a count of scripted `claude -p` runs per folder."""
+def bb_threads():
+    """BB threads Alejo wrote in that day, as agent sessions: his messages, and the agent's last answer as its
+    summary. Also the agent session ids behind every BB thread active that day, which the Claude and Codex
+    readers skip, the number of threads active that day without a message from him (started by agents or
+    automations), and an error message if BB couldn't be read."""
+    lo, hi = START.timestamp() * 1000, END.timestamp() * 1000
+    out, provider_ids, unprompted = [], set(), 0
+    try:
+        threads = all_threads()
+    except (OSError, RuntimeError, ValueError) as e:
+        return out, provider_ids, unprompted, str(e)
+    for t in threads:
+        if t["createdAt"] >= hi or max(t.get(k) or 0 for k in ("updatedAt", "statusChangedAt", "latestAttentionAt")) < lo:
+            continue
+        try:
+            events = thread_log(t["id"])
+        except (OSError, RuntimeError, ValueError) as e:
+            return out, provider_ids, unprompted, str(e)
+        provider_ids.add(provider_session(events))
+        rows = [r for r in conversation(events, bool(t.get("parentThreadId"))) if lo <= r[0] < hi]
+        prompts = [(ms, text) for ms, who, text in rows if who.startswith("Alejo") and not is_noise(text)]
+        if not prompts:
+            unprompted += bool(rows)
+            continue
+        answers = [text for _, who, text in rows if who == "Agent" and text.strip()]
+        tool = {"claude-code": "Claude", "codex": "Codex"}.get(t.get("providerId"), t.get("providerId") or "?")
+        out.append({"tool": tool + " in BB", "id": "bb:" + t["id"], "title": t.get("title") or "",
+                    "cwd": t.get("environmentPath") or "", "prompts": [text for _, text in prompts],
+                    "first": local_ms(prompts[0][0]), "last": local_ms(prompts[-1][0]),
+                    "summary": answers[-1] if answers else None})
+    return out, provider_ids, unprompted, None
+
+
+def local_ms(ms):
+    return dt.datetime.fromtimestamp(ms / 1000).astimezone()
+
+
+def claude_sessions(skip):
+    """Interactive sessions, plus a count of scripted `claude -p` runs per folder. Sessions in `skip` (BB's) are left out."""
     out, scripted = [], defaultdict(int)
     for path in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl")):
-        if not touched_today(path):
+        if not touched_today(path) or os.path.basename(path)[:-6] in skip:
             continue
         s = {"tool": "Claude", "id": os.path.basename(path)[:-6], "title": "", "cwd": "", "prompts": [],
              "first": None, "last": None}
@@ -104,7 +142,7 @@ def claude_sessions():
     return out, scripted
 
 
-def codex_sessions():
+def codex_sessions(skip):
     names = {}
     index = os.path.join(HOME, ".codex/session_index.jsonl")
     if os.path.exists(index):
@@ -147,7 +185,7 @@ def codex_sessions():
                 s["prompts"].append(text)
                 s["first"] = s["first"] or t
                 s["last"] = t
-        if s["prompts"]:
+        if s["prompts"] and s["id"] not in skip:
             out.append(s)
     return out
 
@@ -216,14 +254,14 @@ def hm(t):
 
 def build():
     """Everything the script finds for DAY, as one JSON-ready dict."""
-    sessions, scripted = claude_sessions()
-    sessions += codex_sessions()
+    bb_sessions, skip, bb_unprompted, bb_error = bb_threads()
+    claude, scripted = claude_sessions(skip)
+    sessions = bb_sessions + claude + codex_sessions(skip)
     focus = focuslog.by_session(START, END)
     groups = focus["groups"]
-    by_session = defaultdict(list)  # an agent session resumed in the other app has focus in both
+    by_session = defaultdict(list)  # focus keyed by session: "bb:<thread id>" for a BB thread
     for g in groups:
-        if g.get("agent", {}).get("session"):
-            by_session[g["agent"]["session"]].append(g)
+        by_session[g["key"]].append(g)
 
     projects = defaultdict(lambda: {"focus_seconds": 0, "sessions": [], "focus": [], "commits": []})
     for s in sorted(sessions, key=lambda s: s["first"]):
@@ -232,16 +270,16 @@ def build():
                 "first": hm(s["first"]), "last": hm(s["last"]), "prompt_count": len(s["prompts"]),
                 "first_prompt": short(s["prompts"][0]), "last_prompt": short(s["prompts"][-1], 160),
                 "focus_seconds": sum(g["seconds"] for g in gs),
-                "summary": next((g["summary"] for g in reversed(gs) if g.get("summary")), None),
+                "summary": s.get("summary"),
                 "apps": []}
         p = projects[project(s["cwd"])]
         p["sessions"].append(item)
         p["focus_seconds"] += item["focus_seconds"]
     for g in groups:  # focus not matched to a session prompted that day
-        if g.get("agent", {}).get("session") and g["agent"]["session"] not in by_session:
+        if g["key"] not in by_session:
             continue
         p = projects[project(g.get("file") or g.get("cwd"))]
-        p["focus"].append({"kind": g["agent"]["kind"] + " session" if g.get("agent") else g["kind"],
+        p["focus"].append({"kind": g["kind"],
                            "label": g["label"], "seconds": g["seconds"], "summary": g.get("summary"),
                            "first": hm(local(g["first"])), "last": hm(local(g["last"])),
                            "app": None})
@@ -271,6 +309,7 @@ def build():
             "focus_error": None,
             "projects": [{"name": name, **p} for name, p in ordered],
             "scripted_runs": dict(sorted(scripted.items(), key=lambda kv: -kv[1])),
+            "bb_threads_without_alejo": bb_unprompted, "bb_error": bb_error,
             "plans": plans(), "chrome": browsing}
 
 
@@ -327,6 +366,11 @@ def render(d):
             for line in p["commits"]:
                 print(f"  - {line}")
         print()
+    if d["bb_error"]:
+        print(f"BB threads couldn't be read: {d['bb_error']}.\n")
+    if d["bb_threads_without_alejo"]:
+        print(f"BB threads active without a message from Alejo (started by agents or automations): "
+              f"{d['bb_threads_without_alejo']}.\n")
     if d["scripted_runs"]:
         runs = ", ".join(f"{n} in `{k}`" for k, n in d["scripted_runs"].items())
         print(f"Scripted `claude -p` runs: {runs}.\n")

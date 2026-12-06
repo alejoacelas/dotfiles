@@ -24,6 +24,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.expanduser("~/best/systems/dotfiles/skills/day"))
+from bbthreads import all_threads, bb, conversation, thread_log  # noqa: E402  (the day skill)
+
 SECRET_PATTERNS = [
     r"sk-ant-[A-Za-z0-9_\-]{20,}",
     r"sk-(?:proj-)?[A-Za-z0-9_\-]{20,}",
@@ -46,25 +49,8 @@ def redact(text):
     return SECRET_RE.sub("[REDACTED]", text)
 
 
-def bb(*args):
-    r = subprocess.run(["bb", *args, "--json"], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"bb {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
-    return json.loads(r.stdout)
-
-
 def iso(ms):
     return dt.datetime.fromtimestamp(ms / 1000).astimezone().isoformat(timespec="seconds") if ms else None
-
-
-def all_threads():
-    out, offset = [], 0
-    while True:
-        page = bb("thread", "list", "--include-archived", "--include-hidden", "--limit", "200", "--offset", str(offset))
-        out += page
-        if len(page) < 200:
-            return out
-        offset += 200
 
 
 def link_templates():
@@ -74,34 +60,6 @@ def link_templates():
         r = subprocess.run(["bb", "later", "link", probe, *extra], capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 and probe in r.stdout else None
     return run(), run("--web")
-
-
-def conversation(thread_id):
-    """[(ms, who, text)]: messages sent into the thread, and the last agent message of each turn."""
-    events = bb("thread", "log", thread_id, "--all")
-    rows, last_answer = [], {}
-    for e in events:
-        d = e.get("data") or {}
-        if e["type"] == "client/turn/requested":
-            parts = []
-            for i in d.get("input") or []:
-                if i.get("type") == "text":
-                    parts.append(i.get("text", ""))
-                else:
-                    name = i.get("name") or os.path.basename(i.get("path") or "") or i.get("type")
-                    parts.append(f"[attachment: {name}]")
-            who = {"user": "Alejo"}.get(d.get("initiator"), d.get("initiator") or "?")
-            kind = d.get("systemMessageKind")
-            if kind and kind != "unlabeled":
-                who += f" ({kind})"
-            if (d.get("target") or {}).get("kind") == "steer":
-                who += ", mid-turn"
-            rows.append((e["createdAt"], who, "\n\n".join(parts)))
-        elif e["type"] == "item/completed" and (d.get("item") or {}).get("type") == "agentMessage":
-            turn = (e.get("scope") or {}).get("turnId") or e["id"]
-            last_answer[turn] = (e["createdAt"], "Agent", d["item"].get("text", ""))
-    rows += last_answer.values()
-    return sorted(rows, key=lambda r: r[0])
 
 
 def thread_markdown(meta, rows):
@@ -157,7 +115,7 @@ def main():
             new_state[t["id"]] = key
             continue
         try:
-            write(path, thread_markdown(meta, conversation(t["id"])))
+            write(path, thread_markdown(meta, conversation(thread_log(t["id"]), bool(t.get("parentThreadId")))))
             new_state[t["id"]] = key
             changed += 1
         except Exception as e:  # one unreadable thread shouldn't stop the rest; retried next run
