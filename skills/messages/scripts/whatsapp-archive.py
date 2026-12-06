@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Print messages from the WhatsApp archive the agent server writes (copied to the Mac).
 
-  archive.py -n 20                    # the 20 newest messages, all chats
-  archive.py --chat "Book club"       # one chat: a person's or group's name, a number or a jid
-  archive.py --since 2026-12-01 --json
-  archive.py --chat "Book club" --gaps # also mark messages the server couldn't decrypt
+  whatsapp-archive.py -n 20                    # the 20 newest messages, all chats
+  whatsapp-archive.py --chat "Book club"       # one chat: a person's or group's name, a number or a jid
+  whatsapp-archive.py --since 2026-12-01 --json
+  whatsapp-archive.py --chat "Book club" --gaps # also mark messages the server couldn't decrypt
 
 Names come from the archive (group subjects, senders' own display names) and, on the
 Mac, from the WhatsApp app's database, which holds the names Alejo sees in the app.

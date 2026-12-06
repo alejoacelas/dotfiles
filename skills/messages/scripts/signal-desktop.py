@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run read-only SQL on a copy of the Mac's Signal Desktop database.
 
-  desktop.py "SELECT id, name, profileFullName FROM conversations WHERE name LIKE '%Lydia%'"
+  signal-desktop.py "SELECT id, name, profileFullName FROM conversations WHERE name LIKE '%Lydia%'"
 
 Needs `sqlcipher` (brew install sqlcipher) and keychain access to "Signal Safe Storage".
 """

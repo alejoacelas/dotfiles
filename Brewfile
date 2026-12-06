@@ -17,7 +17,7 @@ brew "node@24", link: true
 brew "python@3.13"
 # Search tool like grep and The Silver Searcher
 brew "ripgrep"
-# Encrypted SQLite, for reading the Signal Desktop database (skills/use-signal)
+# Encrypted SQLite, for reading the Signal Desktop database (skills/messages)
 brew "sqlcipher"
 # Rust toolchain installer
 brew "rustup"

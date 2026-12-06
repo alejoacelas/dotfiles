@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Print messages from the Signal archive copied from the agent server.
 
-  archive.py                      # every message, oldest first
-  archive.py --chat Lydia         # one person (name or number) or group (name or id)
-  archive.py --since 2026-11-03 --json
+  signal-archive.py                      # every message, oldest first
+  signal-archive.py --chat Lydia         # one person (name or number) or group (name or id)
+  signal-archive.py --since 2026-11-03 --json
 """
 import argparse, datetime, glob, json, os
 
