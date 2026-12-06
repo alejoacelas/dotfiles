@@ -31,7 +31,9 @@ description: Gather what Alejo did on a given day from agent sessions, BB's focu
    `~/.local/share/day/index.html` and opens it (← → between days, T today, E
    expands prompts).
 2. Add what the script can't reach:
-   - Calendar events from every calendar the Google Calendar connector lists.
+   - Calendar events from every calendar: `gog calendar events --account
+     alejoacelas@gmail.com --all --all-pages --max 250 --from YYYY-MM-DD --to
+     YYYY-MM-DD` (the same date twice covers that one day; `-j` for JSON).
    - Call summaries filed that day: `find ~/best/systems/desk -name 'YYYY-MM-DD-*-sum.md'`.
 3. Answer the question Alejo asked, in the form he asked for. Without a stated
    form, lead with the main threads of work, then meetings, then everything else.
