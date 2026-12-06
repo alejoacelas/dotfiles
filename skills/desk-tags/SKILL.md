@@ -57,4 +57,4 @@ If the tag catches its neighbours' items or misses its own, reword and test agai
 
 - An archived folder keeps its `Purpose:` line, so old items keep the tag.
 - After merging, renaming or removing a tag, rerun `purposes.py`, push desk, and have clerk
-  re-tag the items that carried the old tag (`record.py --retag-tag <old>` on the server).
+  re-tag the items that carried the old tag (`record.py --retag <old>` on the server).
