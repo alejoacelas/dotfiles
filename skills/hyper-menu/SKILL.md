@@ -32,7 +32,7 @@ shortcut learned in one works by the same rule in the next.
 - Put in the commands he runs often and the ones that need a modifier to reach. Leave the
   rest to `/` search or the app's own palette.
 - The same letter means the same thing in every app: Z snooze or hide, X set aside for
-  later, W close, R rename, T new, E fold, B sidebar, G go to what is
+  later, W close, Q archive, R rename, T new, E fold, B sidebar, G go to what is
   waiting. Reuse these before inventing a letter.
 - Letters for `;-` shortcuts sit under the left hand (Q W E R T A S D F G Z X C V B), since
   the right hand holds `;`. Inside the menu any key will do.
@@ -63,4 +63,9 @@ restores focus. Playwright presses the tap as four `keyboard.down` calls and fou
 `keyboard.up` calls. Karabiner only sees a real keyboard, so say that the Caps Lock key and
 the `;` layer themselves were not pressed.
 
-The first one is BB's, in `~/best/systems/bb-plugin/src/Controller.tsx`.
+BB's is in `~/best/systems/bb-plugin/src/Controller.tsx`. The docket (`~/best/systems/clerk/desk-pipeline/docket.html`) has its own
+tap detection and doesn't use the module.
+
+Known limits: Hyper shortcuts don't reach BB plugins while BB's built-in browser has
+focus. `;` then a letter misses when `;` is released first, so Caps Lock+letter is the
+reliable chord.
