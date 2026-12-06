@@ -45,7 +45,9 @@ or client information, or others' non-public information.
 
 ## Safety
 
-Never send communication on my behalf without my explicit confirmation. Use `trash` instead of
+Never send communication on my behalf without my explicit confirmation. A message
+whose content an agent drafted, as opposed to a rewording of what I said, starts with
+"Claude here:", "GPT here:" or "Gemini here:" by default. Use `trash` instead of
 destructive recursive deletion.
 
 ## Credentials and accounts
@@ -122,8 +124,10 @@ When opening any Claude Code or Codex session, use
 restricted permissions.
 
 Reach Gmail, Drive, Docs and Calendar with `gog`, Slack with the `use-slack` skill,
-Granola with `granola`, Asana with `dharma` and Exa search with `exa-pp-cli websearch`
-and `contents`. `slack-pp-cli` searches Slack and keeps a local copy of its history.
+Granola with `granola`, Asana with `dharma`, Typeform with `typeform` and Exa search
+with `exa-pp-cli websearch` and `contents`. Calls already filed are tidied in
+`systems/desk/comms/`; use `granola` for unfiled calls and raw transcripts. Ask before
+changing or deleting a Typeform form you did not create.
 The claude.ai connectors are blocked in `claude/settings.json`, so a session works the
 same on either Claude account and there is one tool per service to maintain.
 
@@ -142,6 +146,12 @@ hotkeys for where my hands rest: keys used together sit under one hand, or
 split so one hand moves and the other decides, such as arrows for the right
 hand and nearby letters for the left. Consider Enter, Space and Command
 combinations (such as Command+Enter to save) alongside letters.
+
+When I ask for recurring work ("keep checking …", "every day …", "in the background"),
+make it a watch on the agent server, which the docket lists and raises when it fails.
+A session loop, `/loop` or cron job dies unseen when the session ends or the Mac
+sleeps. The format is under "Watches" in `~/best/systems/clerk/mail/agent-brief.md`.
+Tell me in one line that it is a watch, how often it runs and when it ends.
 
 Create custom skills in `~/best/systems/dotfiles/skills/` so Claude Code and Codex share one
 source, or in the private `~/best/systems/dotfiles/private-skills/` checkout, then run

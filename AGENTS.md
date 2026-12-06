@@ -25,7 +25,7 @@ and cannot search.
 `bin/typeform` reads `TYPEFORM_TOKEN`, or fetches it with `op-agent` from account
 `my.1password.com`, vault `mac-agents`, item `Typeform API token`, field `credential`.
 
-Archive all files retired from dotfiles in `~/best/archive/2026-11/systems/dotfiles/`.
+Archive files retired from dotfiles in `~/best/archive/YYYY-MM/systems/dotfiles/`, under the month they were retired.
 
 `codex/config.toml` is the one Codex configuration; Codex writes changes such as
 folder trust through its link, so commit them. Verify both clients with fresh sessions after hook changes.
