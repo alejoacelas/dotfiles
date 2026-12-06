@@ -128,6 +128,7 @@ link bin/op-agent "$HOME/.local/bin/op-agent"
 link bin/agent-chrome "$HOME/.local/bin/agent-chrome"
 link bin/typeform "$HOME/.local/bin/typeform"
 link skills/summarize-call/scripts/granola.py "$HOME/.local/bin/granola"
+link ../clerk/tools/msgs "$HOME/.local/bin/msgs"
 link warp/keybindings.yaml "$HOME/.warp/keybindings.yaml"
 
 # launchd jobs: copy each tracked job into ~/Library/LaunchAgents (launchd won't load a
