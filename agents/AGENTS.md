@@ -174,8 +174,9 @@ paragraph into a bullet.
 - Use subagents for independent work that can run in parallel or needs its own
   context. Fable costs the most, so pick each subagent's model by what the task
   needs, using your judgment:
-  - Haiku for many small, easy items: filtering, classifying or pulling facts out
-    of a pile of documents, where a miss is cheap or gets checked afterwards.
+  - Sonnet for many small, procedural items: filtering, classifying, tagging or
+    pulling facts out of a pile of documents. Haiku forces an answer where none
+    fits, so use it only where a miss is cheap and gets checked afterwards.
   - Opus for well-scoped work with several steps: downloading and parsing sources,
     lookups across sites or files, a build to a clear specification.
   - Fable, at your own effort level, where the quality of judgment decides the
