@@ -133,7 +133,7 @@ link warp/keybindings.yaml "$HOME/.warp/keybindings.yaml"
 
 # launchd jobs: copy each tracked job into ~/Library/LaunchAgents (launchd won't load a
 # symlinked job) and reload it when it changed.
-for plist in "$DOTFILES"/launchd/*.plist "$DOTFILES"/skills/day/timeline/mac/*.plist; do
+for plist in "$DOTFILES"/launchd/*.plist "$HOME"/best/systems/day-timeline/mac/*.plist; do
   [ -e "$plist" ] || continue
   dst="$HOME/Library/LaunchAgents/$(basename "$plist")"
   if cmp -s "$plist" "$dst"; then printf '  ok      %s\n' "${dst/#$HOME/~}"; continue; fi
