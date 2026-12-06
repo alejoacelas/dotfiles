@@ -7,7 +7,8 @@ description: Read and act in Alejo's Slack workspaces (AI Uplift for EA by defau
 
 `slk` (source: `~/best/systems/slk`) calls the same internal methods the Slack web app
 does, with Alejo's browser session. `slk --help` lists every command; each command's
-`--help` has examples. Add `--json` for raw output.
+`--help` has examples. `--json` gives raw output and goes before the command
+(`slk --json call …`). `slk` runs on the Mac; the agent server doesn't have it.
 
 - **Workspace:** AI Uplift by default. Others: `slk -w <subdomain> …`; `slk auth workspaces`
   lists them. Alejo left Impact Ops: read its history only when he asks, never send there.
@@ -27,6 +28,7 @@ slk catchup                         # unreads, mentions, threads with new replie
 slk history '#channel' -n 50 --threads
 slk thread <permalink>
 slk search 'from:@pablo in:#too-much-ai budget' --limit 300
+slk --json search 'from:me after:2026-11-01 before:2026-12-01' --limit 1000   # everything Alejo posted
 slk post '#channel' 'text' [--thread TS]   # also: schedule, edit, delete, react, upload
 slk huddle join '#channel' && slk huddle record out.wav --seconds 60 && slk huddle leave
 ```
