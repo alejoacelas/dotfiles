@@ -53,6 +53,17 @@ gog -a <account> docs comments add <id> "Claude here, flagged for <First name>'s
 
 Rename the doc `[SHARED] <Topic In Title Case> | <Guest>-Alejo`.
 
+Give each tab a page header, in grey, that tells readers to ask before passing the doc on:
+
+```bash
+gog -a <account> docs header create <id> --tab <tab> --text "Please ask Alejo before sharing further (alejoacelas@gmail.com)"
+gog -a <account> docs header list <id>                                   # the new header's segment ID
+gog -a <account> docs format <id> --tab <tab> --segment <segment ID> --text-color "#666666"
+```
+
+Readers ask Alejo unless he says they should ask the guest; then the line is
+`Please ask <First name> before sharing further`, without the guest's email.
+
 ## Handing it to Alejo
 
 Tell Alejo on Slack that the doc is ready for his review and not yet shared: the doc link,
