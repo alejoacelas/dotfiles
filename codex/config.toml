@@ -230,8 +230,8 @@ NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = ""
 NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME = ""
 NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = ""
 BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
-BROWSER_USE_CODEX_APP_VERSION = "26.1021.31345"
-NODE_REPL_TRUSTED_SERVICES = '{"browser":"/Users/alejo/.codex/plugins/cache/openai-bundled/browser/26.1021.31345/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
+BROWSER_USE_CODEX_APP_VERSION = "26.1027.61615"
+NODE_REPL_TRUSTED_SERVICES = '{"browser":"/Users/alejo/.codex/plugins/cache/openai-bundled/browser/26.1027.61615/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
 SKY_CUA_SERVICE_PATH = "/Users/alejo/.codex/computer-use/Codex Computer Use.app"
 CODEX_CLI_PATH = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 
@@ -316,4 +316,8 @@ trusted_content_hash = "sha256:4849e6cc03fe9b7a30dd837fa5ca4026618bc2e6019538ac1
 [hooks.state."tern@tern:hooks/hooks.json:pre_tool_use:0:0"]
 trusted_hash = "sha256:8ab6124baf7a0be571435f0692b08cb385e1e3bf163789b3edf7dde471a35970"
 trusted_content_hash = "sha256:4849e6cc03fe9b7a30dd837fa5ca4026618bc2e6019538ac1bd8ac1ae13ed4c0"
+
+[desktop]
+followUpQueueMode = "queue"
+conversationDetailMode = "STEPS_PROSE"
 
