@@ -1,6 +1,6 @@
 // review-save.js: the review-page skill's save queue. serve.py serves it at /review-save.js.
 //
-//   <script src="/review-save.js"></script>
+//   load it with a script tag whose src is "/review-save.js" (or inline this file), then:
 //   const saver = ReviewSaver({ onSaved: (id, entry) => { ... } });
 //   saver.save(id, { pick: 'f' });   // returns at once; move to the next item now
 //
@@ -17,6 +17,7 @@
 //
 // Options: url (default '/api/answer'), onSaved(id, entry) called with the server's
 // copy once an item has no newer change queued, onChange(saver) after any state change.
+// Keep this file free of a closing script tag so it can be inlined.
 (function () {
   const CSS = `
 [data-save="pending"] { box-shadow: inset 3px 0 0 #d9a400; }
