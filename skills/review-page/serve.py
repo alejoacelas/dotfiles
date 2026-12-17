@@ -4,14 +4,19 @@
   serve.py DIR [--port N] [--detach]   serve DIR (index.html or page.html, items.json)
   serve.py DIR --stop                  stop a detached server for DIR
 
+  GET  /review-save.js  the skill's save queue (review-save.js beside this file); every page uses it
   GET  /api/state   {"items": <items.json>, "answers": <answers.json or {}>}
   POST /api/answer  {"id": "<item id>", ...fields}  merges the fields into answers.json[id]
-                    and returns that item's saved answer; a field set to null is removed
+                    and returns that item's saved answer; a field set to null is removed.
+                    Writes are serialized (a thread lock plus a flock on DIR/.answers.lock, so
+                    two servers on one folder can't lose each other's updates) and atomic
+                    (temp file + rename). Resending the same fields is harmless.
 
 --detach starts the server in its own session, so it outlives the agent's turn and
 background-task time limits; it prints the address and writes DIR/.serve.pid.
 """
 import argparse
+import fcntl
 import json
 import mimetypes
 import os
@@ -25,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LOCK = threading.Lock()
+SAVE_JS = Path(__file__).resolve().parent / "review-save.js"
 
 
 def handler(root):
@@ -32,6 +38,18 @@ def handler(root):
 
     def load(p, default):
         return json.loads(p.read_text()) if p.exists() else default
+
+    class locked:
+        """Thread lock plus an exclusive flock, for read-modify-write of answers.json."""
+        def __enter__(self):
+            LOCK.acquire()
+            self.f = open(root / ".answers.lock", "a")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+
+        def __exit__(self, *exc):
+            fcntl.flock(self.f, fcntl.LOCK_UN)
+            self.f.close()
+            LOCK.release()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -48,8 +66,10 @@ def handler(root):
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if path == "/review-save.js":
+                return self.reply(200, SAVE_JS.read_bytes(), "text/javascript; charset=utf-8")
             if path == "/api/state":
-                with LOCK:
+                with locked():
                     return self.reply(200, json.dumps({"items": load(items, []), "answers": load(answers, {})}))
             rel = path.lstrip("/")
             if not rel:
@@ -65,9 +85,9 @@ def handler(root):
             try:
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 key = str(d.pop("id"))
-            except (KeyError, ValueError, TypeError):
+            except (KeyError, ValueError, TypeError, AttributeError):
                 return self.reply(400, json.dumps({"error": 'send JSON with an "id"'}))
-            with LOCK:
+            with locked():
                 all_ = load(answers, {})
                 a = all_.setdefault(key, {})
                 for k, v in d.items():
@@ -76,7 +96,7 @@ def handler(root):
                     else:
                         a[k] = v
                 a["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-                tmp = answers.with_suffix(".json.tmp")
+                tmp = answers.with_suffix(f".json.{os.getpid()}.tmp")
                 tmp.write_text(json.dumps(all_, indent=1, ensure_ascii=False))
                 os.replace(tmp, answers)
             self.reply(200, json.dumps(a))

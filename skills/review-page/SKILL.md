@@ -27,9 +27,9 @@ leaving the page, and keeps every decision he makes.
   own address, so a link reopens the page on that item in that view.
 - **Send his decisions back to the agent.** Save picks and comments where the agent
   can read them, tied to the item they belong to. Items he commented on get handled
-  on the next pass. Move to the next item the moment he presses a key and
-  save in the background, so fast presses never overwrite each other; mark an item
-  whose save failed.
+  on the next pass. Move to the next item the moment he presses a key and save
+  in the background through `review-save.js` (below), never by waiting for the save
+  before moving on: 22 fast presses once kept only 3 picks.
 - **Put the most important items first.** Sort by surprise, risk or disagreement so
   stopping early loses the least.
 - **Show a realistic mock first when a long run will fill the page.** Show it with a
@@ -49,6 +49,34 @@ python3 "$SKILL_DIR/serve.py" <folder> --port <port> --detach   # prints the add
 - `POST /api/answer` with `{"id": ..., "grade": ..., "comment": ...}` (any fields) merges
   them into `answers.json` in that folder; `null` removes a field. Read his decisions
   from that file.
+- Every page saves through `review-save.js`, which `serve.py` serves at
+  `/review-save.js`; don't write your own `fetch` to `/api/answer`. It sends saves one
+  at a time in order, merges repeat changes to one item, retries failures until they
+  succeed, keeps unconfirmed saves in localStorage so a reload re-sends them, and warns
+  before leaving with saves pending. The page must:
+
+  ```html
+  <span id="review-save-status"></span>            <!-- "3 saving…", "all saved" -->
+  <script src="/review-save.js"></script>
+  <script>
+  const saver = ReviewSaver({ onSaved: (id, entry) => { answers[id] = entry; draw(); } });
+  function pick(k) {
+    const id = items[at].id;
+    answers[id] = { ...answers[id], pick: k };    // show it at once
+    saver.save(id, { pick: k });                  // queued; returns immediately
+    go(at + 1);                                   // move on without waiting
+  }
+  </script>
+  ```
+
+  - Put `data-review-id="<id>"` on each item's elements (list row, card). Until the
+    server confirms that item they carry `data-save="pending"` or `"failed"`, styled by
+    default; call `saver.mark()` after redrawing them.
+  - Keep `#review-save-status` visible: the reviewer sees how many saves are pending.
+  - Update the page's own state when he acts, not when the save returns. `onSaved`
+    only fires once an item has no newer change queued, so it never undoes a press.
+  - Test it before handing the page over: press the pick key fast through 20 or more
+    items (or call `saver.save` in a loop) and check that `answers.json` has them all.
 - `--detach` keeps the server alive after your turn ends; a server started as a
   background task gets killed. In BB, give him the link from `bb connect expose <port>`.
 
