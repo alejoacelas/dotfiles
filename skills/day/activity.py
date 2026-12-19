@@ -4,7 +4,7 @@
 Usage: activity.py [YYYY-MM-DD | -N] [--json]   (default today; -1 is yesterday)
 Focus time in BB, then per project (top folder and child under ~/best): agent sessions (BB threads, and
 Claude Code or Codex run outside BB) with their focus time and how they ended, other focus, commits. Then the plans app's day and
-Chrome history for every profile. Prints markdown (or --json) to stdout and saves nothing.
+Chrome history by source device. Prints markdown (or --json) to stdout and saves nothing.
 """
 import datetime as dt
 import glob
@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import focus as focuslog
 from bbthreads import all_threads, conversation, provider_session, thread_log
-from sources import ChromeHistoryError, best_project, chrome_profiles, chrome_visits, git_repos, is_noise
+from sources import ChromeHistoryError, best_project, chrome_visits, git_repos, is_noise
 
 HOME = os.path.expanduser("~")
 BEST = os.path.join(HOME, "best")
@@ -217,8 +217,10 @@ def plans():
 def chrome():
     """Per profile: sites by time on page, each with its distinct page titles."""
     out = []
-    for folder, name, account in chrome_profiles():
-        rows = chrome_visits(folder, START, END)
+    devices = defaultdict(list)
+    for device, *visit in chrome_visits(START, END):
+        devices[device].append(visit)
+    for device, rows in devices.items():
         sites = defaultdict(lambda: {"visits": 0, "secs": 0, "first": None, "last": None, "titles": []})
         for t, dur, url, title in rows:
             host = urlparse(url).hostname or url.split(":")[0]
@@ -231,8 +233,7 @@ def chrome():
             title = short(title or url, 90)
             if title not in s["titles"]:
                 s["titles"].append(title)
-        label = f"{name} ({account})"
-        out.append((label, len(rows), sorted(sites.items(), key=lambda kv: -kv[1]["secs"])))
+        out.append((device, len(rows), sorted(sites.items(), key=lambda kv: -kv[1]["secs"])))
     return out
 
 
@@ -387,6 +388,9 @@ def render(d):
     print("\n## Chrome history\n")
     if d.get("chrome_error"):
         print(d["chrome_error"])
+        return
+    if not d["chrome"]:
+        print("No Chrome visits recorded for this day.")
         return
     print("Time is Chrome's visit duration, capped at 30 minutes a visit; background tabs inflate it.\n")
     for prof in d["chrome"]:

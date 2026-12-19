@@ -3,53 +3,47 @@ import datetime as dt
 import json
 import os
 import re
-import shutil
-import sqlite3
 import subprocess
-import tempfile
-
-CHROME = os.path.expanduser("~/Library/Application Support/Google/Chrome")
-EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)  # Chrome's clock starts here
 
 
 class ChromeHistoryError(RuntimeError):
     """Chrome history could not be read."""
 
 
-def chrome_profiles():
-    """(folder, profile name, account) for every Chrome profile with a history file."""
+def chrome_visits(start, end=None):
+    """Filtered server visits, by source device, in local time. Missing duration counts as zero."""
+    now = dt.datetime.now(dt.timezone.utc)
+    end = end or now
+    times = [t.astimezone(dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+             for t in (start, end)]
+    # sqlite3 runs read-only over SSH. One SELECT gives visits and freshness from the same snapshot.
+    query = f"""
+        SELECT json_object('checked', checked_at, 'status', status, 'visits',
+            (SELECT json_group_array(json_array(device, time, duration_seconds, url, title))
+               FROM (SELECT device, time, duration_seconds, url, title FROM events
+                      WHERE source='chrome' AND time >= '{times[0]}' AND time < '{times[1]}'
+                      ORDER BY time, id)))
+          FROM checks WHERE source='chrome';
+    """
     try:
-        with open(os.path.join(CHROME, "Local State")) as state:
-            info = json.load(state)["profile"]["info_cache"]
-        profiles = []
-        for folder, meta in info.items():
-            try:
-                os.stat(os.path.join(CHROME, folder, "History"))
-            except FileNotFoundError:  # Chrome can list profiles that have never browsed
-                continue
-            profiles.append((folder, meta.get("name", folder), meta.get("user_name") or folder))
-    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
-        raise ChromeHistoryError(f"Chrome history unavailable: {exc}") from exc
-    if not profiles:
-        raise ChromeHistoryError("Chrome history unavailable: no profile with a History database")
-    return profiles
-
-
-def chrome_visits(folder, start, end=None):
-    """One profile's visits from `start` (and before `end`), oldest first, as
-    (local datetime, seconds on page, url, title)."""
-    lo = int((start - EPOCH).total_seconds() * 1e6)
-    hi = int((end - EPOCH).total_seconds() * 1e6) if end else 2 ** 63 - 1
-    try:
-        with tempfile.TemporaryDirectory() as tmp:  # Chrome locks the live file
-            db = os.path.join(tmp, "History")
-            shutil.copy(os.path.join(CHROME, folder, "History"), db)
-            rows = sqlite3.connect(db).execute(
-                "SELECT v.visit_time, v.visit_duration, u.url, u.title FROM visits v JOIN urls u ON u.id = v.url "
-                "WHERE v.visit_time >= ? AND v.visit_time < ? ORDER BY v.visit_time", (lo, hi)).fetchall()
-    except (OSError, sqlite3.Error) as exc:
-        raise ChromeHistoryError(f"Chrome history unavailable for {folder}: {exc}") from exc
-    return [((EPOCH + dt.timedelta(microseconds=when)).astimezone(), dur / 1e6, url, title) for when, dur, url, title in rows]
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "agent-server",
+             "sqlite3 -batch -readonly /home/alejo/.local/share/history/history.sqlite3"],
+            input=query, text=True, capture_output=True, timeout=45, check=True)
+        if not result.stdout.strip():
+            raise ChromeHistoryError("Chrome history unavailable: the server has no successful sync")
+        data = json.loads(result.stdout)
+        if data["status"] != "ok":
+            raise ChromeHistoryError("Chrome history unavailable: sync is disabled")
+        checked = dt.datetime.fromisoformat(data["checked"].replace("Z", "+00:00"))
+        if checked < min(now, end) - dt.timedelta(days=1):
+            raise ChromeHistoryError(f"Chrome history stale: last sync was {checked.isoformat(timespec='minutes')}")
+        return [(device, dt.datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(),
+                 seconds or 0, url, title) for device, t, seconds, url, title in data["visits"]]
+    except subprocess.CalledProcessError as exc:
+        raise ChromeHistoryError(f"Chrome history unavailable on agent-server: {exc.stderr.strip()}") from exc
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        raise ChromeHistoryError(f"Chrome history unavailable on agent-server: {exc}") from exc
 
 
 def best_project(best, path):
