@@ -2,7 +2,8 @@
 
 Some calls are made so that people who weren't on them can read the write-up: Alejo
 publishes the notes to a group. The guest reviews such a doc before anyone else sees it,
-so it is prepared for that review and held back until Alejo has looked at it.
+so it is prepared for that review. The guest gets it straight away, like any call doc,
+with a comment saying Alejo hasn't looked at it yet.
 
 ## Telling which calls these are
 
@@ -18,8 +19,8 @@ a passing "feel free to share this". When the evidence is unclear, the call does
 
 ## Preparing the doc
 
-Fill the doc as Step 9 says, with the full summary and transcript, and share it with
-nobody. Then propose the edits below as suggestions, so the guest sees each cut against
+Fill the doc as Step 9 says, with the full summary and transcript. Before sharing it,
+propose the edits below as suggestions, so the guest sees each cut against
 the original and accepts or rejects it alone:
 
 ```bash
@@ -64,12 +65,21 @@ gog -a <account> docs format <id> --tab <tab> --segment <segment ID> --text-colo
 Readers ask Alejo unless he says they should ask the guest; then the line is
 `Originally shared on Slack. Please ask <First name> before sharing further`, without the guest's email.
 
-## Handing it to Alejo
+## Sharing it and telling Alejo
 
-Tell Alejo on Slack that the doc is ready for his review and not yet shared: the doc link,
-what showed the call is to share, how many suggestions and flags it carries, and each
-guest's email, so he can share it with them himself. On the agent server the job sends
-this from what the run returns. Alejo shares the doc; never share it for him.
+Add this comment last, so it is the newest one the guest sees:
+
+```bash
+gog -a <account> docs comments add <id> "Claude here: Alejo hasn't reviewed this doc for sharing yet. Feel free to wait until he messages you before going through it."
+```
+
+Then share the doc with the guests as Step 4 says, as writers with `--notify`. Share it
+with nobody when Alejo asked to keep the doc private.
+
+Tell Alejo on Slack that the doc went to the guest before his review: the doc link, what
+showed the call is to share, how many suggestions and flags it carries, and each guest's
+email, so he can review it and then message them. On the agent server the job sends this
+from what the run returns.
 
 ## After the guest's review
 

@@ -169,9 +169,10 @@ flag the person gets access silently:
 gog -a <email> drive share <id> --to user --email <participant-email> --role writer --notify
 ```
 
-Skip sharing when Alejo asks to keep the doc private, and when the call was recorded to
-share with people who weren't on it: prepare that doc for the guest's review and hand it
-to Alejo instead, as [`references/share-prep.md`](references/share-prep.md) says. If none of the
+Skip sharing when Alejo asks to keep the doc private. When the call was recorded to
+share with people who weren't on it, first prepare the doc for the guest's review and add
+the comment that Alejo hasn't reviewed it, as
+[`references/share-prep.md`](references/share-prep.md) says, then share it the same way. If none of the
 sources yields an email, say so and ask for the address — never guess one. The
 Drive invitation is the only email the participant gets; Alejo gets the links email
 of Step 10.
