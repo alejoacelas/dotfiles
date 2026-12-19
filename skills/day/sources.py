@@ -12,14 +12,27 @@ CHROME = os.path.expanduser("~/Library/Application Support/Google/Chrome")
 EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)  # Chrome's clock starts here
 
 
+class ChromeHistoryError(RuntimeError):
+    """Chrome history could not be read."""
+
+
 def chrome_profiles():
     """(folder, profile name, account) for every Chrome profile with a history file."""
     try:
-        info = json.load(open(os.path.join(CHROME, "Local State")))["profile"]["info_cache"]
-    except (OSError, ValueError, KeyError):
-        return []
-    return [(folder, meta.get("name", folder), meta.get("user_name") or folder) for folder, meta in info.items()
-            if os.path.exists(os.path.join(CHROME, folder, "History"))]
+        with open(os.path.join(CHROME, "Local State")) as state:
+            info = json.load(state)["profile"]["info_cache"]
+        profiles = []
+        for folder, meta in info.items():
+            try:
+                os.stat(os.path.join(CHROME, folder, "History"))
+            except FileNotFoundError:  # Chrome can list profiles that have never browsed
+                continue
+            profiles.append((folder, meta.get("name", folder), meta.get("user_name") or folder))
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+        raise ChromeHistoryError(f"Chrome history unavailable: {exc}") from exc
+    if not profiles:
+        raise ChromeHistoryError("Chrome history unavailable: no profile with a History database")
+    return profiles
 
 
 def chrome_visits(folder, start, end=None):
@@ -27,12 +40,15 @@ def chrome_visits(folder, start, end=None):
     (local datetime, seconds on page, url, title)."""
     lo = int((start - EPOCH).total_seconds() * 1e6)
     hi = int((end - EPOCH).total_seconds() * 1e6) if end else 2 ** 63 - 1
-    with tempfile.TemporaryDirectory() as tmp:  # Chrome locks the live file
-        db = os.path.join(tmp, "History")
-        shutil.copy(os.path.join(CHROME, folder, "History"), db)
-        rows = sqlite3.connect(db).execute(
-            "SELECT v.visit_time, v.visit_duration, u.url, u.title FROM visits v JOIN urls u ON u.id = v.url "
-            "WHERE v.visit_time >= ? AND v.visit_time < ? ORDER BY v.visit_time", (lo, hi)).fetchall()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:  # Chrome locks the live file
+            db = os.path.join(tmp, "History")
+            shutil.copy(os.path.join(CHROME, folder, "History"), db)
+            rows = sqlite3.connect(db).execute(
+                "SELECT v.visit_time, v.visit_duration, u.url, u.title FROM visits v JOIN urls u ON u.id = v.url "
+                "WHERE v.visit_time >= ? AND v.visit_time < ? ORDER BY v.visit_time", (lo, hi)).fetchall()
+    except (OSError, sqlite3.Error) as exc:
+        raise ChromeHistoryError(f"Chrome history unavailable for {folder}: {exc}") from exc
     return [((EPOCH + dt.timedelta(microseconds=when)).astimezone(), dur / 1e6, url, title) for when, dur, url, title in rows]
 
 

@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import focus as focuslog
 from bbthreads import all_threads, conversation, provider_session, thread_log
-from sources import best_project, chrome_profiles, chrome_visits, git_repos, is_noise
+from sources import ChromeHistoryError, best_project, chrome_profiles, chrome_visits, git_repos, is_noise
 
 HOME = os.path.expanduser("~")
 BEST = os.path.join(HOME, "best")
@@ -300,7 +300,13 @@ def build():
                             for b in focus["breaks"]]}
 
     browsing = []
-    for label, n, sites in chrome():
+    chrome_error = None
+    try:
+        profiles = chrome()
+    except ChromeHistoryError as exc:
+        chrome_error = str(exc)
+        profiles = []
+    for label, n, sites in profiles:
         browsing.append({"profile": label, "visits": n, "sites": [
             {"host": host, "visits": v["visits"], "minutes": round(v["secs"] / 60),
              "first": hm(v["first"]), "last": hm(v["last"]), "titles": v["titles"]} for host, v in sites]})
@@ -310,7 +316,7 @@ def build():
             "projects": [{"name": name, **p} for name, p in ordered],
             "scripted_runs": dict(sorted(scripted.items(), key=lambda kv: -kv[1])),
             "bb_threads_without_alejo": bb_unprompted, "bb_error": bb_error,
-            "plans": plans(), "chrome": browsing}
+            "plans": plans(), "chrome": None if chrome_error else browsing, "chrome_error": chrome_error}
 
 
 def mins(seconds):
@@ -379,6 +385,9 @@ def render(d):
     print(d["plans"] or "No day file.")
 
     print("\n## Chrome history\n")
+    if d.get("chrome_error"):
+        print(d["chrome_error"])
+        return
     print("Time is Chrome's visit duration, capped at 30 minutes a visit; background tabs inflate it.\n")
     for prof in d["chrome"]:
         print(f"### {prof['profile']}: {prof['visits']} visits\n")
