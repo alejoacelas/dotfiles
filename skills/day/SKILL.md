@@ -22,7 +22,7 @@ description: Gather what Alejo did on a given day from agent sessions, BB's focu
      temporary folders and scripted `claude -p` runs appear only as counts.
    - That day's page from the plans app: his priorities, then notes and his
      evening reflection.
-   - Filtered Chrome visits from the private history store on agent-server, grouped by device and site, with page titles and rough time.
+   - Main Mac Chrome visits from the private history store on agent-server, grouped by site, with page titles and rough time.
 
    The day timeline at https://agent-server.tail622085.ts.net/day shows the last 14 days by topic and task;
    its code is in `~/best/systems/day-timeline`.

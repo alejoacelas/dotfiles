@@ -11,7 +11,7 @@ class ChromeHistoryError(RuntimeError):
 
 
 def chrome_visits(start, end=None):
-    """Filtered server visits, by source device, in local time. Missing duration counts as zero."""
+    """Filtered main Mac visits from the server, in local time. Missing duration counts as zero."""
     now = dt.datetime.now(dt.timezone.utc)
     end = end or now
     times = [t.astimezone(dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -21,7 +21,8 @@ def chrome_visits(start, end=None):
         SELECT json_object('checked', checked_at, 'status', status, 'visits',
             (SELECT json_group_array(json_array(device, time, duration_seconds, url, title))
                FROM (SELECT device, time, duration_seconds, url, title FROM events
-                      WHERE source='chrome' AND time >= '{times[0]}' AND time < '{times[1]}'
+                      WHERE source='chrome' AND device='Alejos-MacBook-Air'
+                        AND time >= '{times[0]}' AND time < '{times[1]}'
                       ORDER BY time, id)))
           FROM checks WHERE source='chrome';
     """
