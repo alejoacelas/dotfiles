@@ -8,6 +8,7 @@ import html
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import urllib.error
@@ -117,13 +118,10 @@ def read_rank(domain):
         return read(f"https://tranco-list.eu/api/ranks/domain/{domain}", tranco, domain)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("domains", nargs="+", help="Public domains or URLs. Only the hostname is sent.")
-    args = parser.parse_args()
+def public(domains):
     seen = set()
     failed = False
-    for i, raw in enumerate(args.domains):
+    for i, raw in enumerate(domains):
         try:
             domain = domain_of(raw)
         except ValueError:
@@ -135,13 +133,67 @@ def main():
         seen.add(domain)
         traffic = read(f"https://www.semrush.com/website/{domain}/overview/", semrush, domain)
         rank = read_rank(domain)
-        print(json.dumps({"domain": domain, "checked": dt.date.today().isoformat(),
-                          "semrush": traffic, "tranco": rank}), flush=True)
+        limited = any(source.get("http") == 429 for source in (traffic, rank))
+        row = {"domain": domain, "checked": dt.date.today().isoformat(),
+               "semrush": traffic, "tranco": rank}
+        if limited:
+            row.update(unattempted=len(domains) - i - 1,
+                       next_step="Rate limited. Pause this batch. Keep successful results.")
+        print(json.dumps(row), flush=True)
         if any(source["status"] == "error" for source in (traffic, rank)):
             failed = True
-        if any(source.get("http") == 429 for source in (traffic, rank)):
+        if limited:
             break
     return int(failed)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Examples: measure-reach public ycombinator.com exa.ai  |  measure-reach owned myea.blog. "
+        "Output is JSON Lines. Exit 1 may include usable results. A 429 stops the batch."))
+    p.add_argument("--json", action="store_true", help="JSON Lines (default)")
+    actions = p.add_subparsers(dest="action", required=True)
+    for name, text in [
+        ("public", "Send only hostnames to Semrush and Tranco. Monthly visits, approximate "
+         "pageviews (visits × pages per visit), country shares as fractions, popularity rank "
+         "(lower is higher). Missing coverage means unknown."),
+        ("owned", "Read cumulative pageviews and post-link clicks from myea.blog."),
+        ("doctor", "Probe both public sources with ycombinator.com and check the blog counter."),
+        ("usage", "Show metering and rate-limit behavior without making requests.")]:
+        sub = actions.add_parser(name, help=text, description=text)
+        sub.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+        if name == "public":
+            sub.add_argument("domains", nargs="+", help="Public domains or URLs")
+        if name == "owned":
+            sub.add_argument("domain", choices=["myea.blog"])
+    argv = sys.argv[1:]
+    # Keep the original reach.py DOMAIN form for existing callers.
+    if argv and argv[0] not in actions.choices and not argv[0].startswith("-"):
+        argv.insert(0, "public")
+    args = p.parse_args(argv)
+    if args.action == "usage":
+        print(json.dumps({"metered_calls": 0, "quota_remaining": None,
+                          "tranco_spacing_seconds_per_host": 1.1, "on_429": "stop"}))
+        return 0
+    if args.action == "public":
+        return public(args.domains)
+    from owned import read_blog
+    try:
+        result = read_blog()
+        if args.action == "owned":
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        owned = "ok"
+    except (OSError, KeyError, ValueError, TypeError) as e:
+        owned = type(e).__name__
+        if args.action == "owned":
+            print(json.dumps({"error": owned, "next_step": "Check myea.blog/api/counts and homepage links."}))
+            return 1
+    domain = "ycombinator.com"
+    traffic = read(f"https://www.semrush.com/website/{domain}/overview/", semrush, domain)
+    rank = read_rank(domain)
+    print(json.dumps({"myea.blog": owned, "semrush": traffic, "tranco": rank}))
+    return int(owned != "ok" or traffic["status"] != "ok" or rank["status"] != "ok")
 
 
 if __name__ == "__main__":
