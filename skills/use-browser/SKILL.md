@@ -1,9 +1,8 @@
 ---
 name: use-browser
-description: Drive Alejo's signed-in Chrome with `agent-chrome`. Use for any task that needs a real browser: reading or acting on a site behind a login, clicking through a page, taking a screenshot, or testing a page or app you built.
+description: Use signed-in Chrome to open sites behind a login, interact with a page, take screenshots or test a site or app.
 ---
 
-- `agent-chrome <session> <agent-browser command>` drives a Chrome on `mac-air-2` that stays signed in to the sites of Alejo's everyday Chrome. `agent-chrome x skills get core` prints the command guide.
-- Other agents use this Chrome at the same time. Work only in tabs you opened, under a session name unique to your task, and leave none of your tabs open when you finish. Never run `close`.
-- If a site isn't signed in there, try the other connected browsers (Claude in Chrome) and carry on without asking. Ask Alejo to sign in only if none is signed in.
-- A step that needs Alejo himself (signing in, 2FA, a confirmation) happens in the browser on the Mac he is working on.
+Run `agent-chrome SESSION skills get core` for the command guide. The main Mac controls shared Chrome on mac-air-2. Use a unique session and only your own tabs. Start with `tab new URL`, finish with `tab close` for each tab you opened, and never run bare `close`.
+
+If signed out, try other connected browsers before asking Alejo to sign in. Prepare any step requiring him, including 2FA, in the browser on the Mac he is using.
