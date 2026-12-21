@@ -80,6 +80,12 @@ def run(cmd, timeout=90):
     return result.stdout
 
 
+def should_pause(errors):
+    return any(re.search(r"(?i)LOGIN_REQUIRED|sign in to confirm|too many requests|"
+                         r"rate[ -]?limit|(?:HTTP(?: Error)?|status)[: ]+429", msg)
+               for msg in errors.values())
+
+
 def save(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
@@ -250,7 +256,7 @@ def main():
                               "excluded": len(index["excluded"]), "error": index.get("error"),
                               "captions": sum(bool(row.get("captions")) for row in rows),
                               "frames": sum(len(row.get("frames", {})) for row in rows),
-                              "remaining_quota": None}))
+                              "unattempted": index.get("unattempted", []), "remaining_quota": None}))
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(json.dumps({"error": f"Cannot read batch index: {e}"}))
             return 1
@@ -279,7 +285,8 @@ def main():
         ffmpeg = Path(tmp) / "ffmpeg"
         if a.media:
             ffmpeg.symlink_to(get_ffmpeg_exe())
-        for vid, r in {r["id"]: r for r in rows}.items():
+        videos = {r["id"]: r for r in rows}
+        for pos, (vid, r) in enumerate(videos.items(), 1):
             if ((a.channel and (r.get("channel") or "").casefold() != a.channel.casefold())
                     or (a.min_views is not None and (r.get("view_count") or 0) < a.min_views)
                     or (a.min_seconds is not None and (r.get("duration") or 0) < a.min_seconds)
@@ -297,12 +304,12 @@ def main():
                     r.update({k: raw.get(k) for k in FIELDS})
                 except errors as e:
                     r["errors"]["metadata"] = str(e)
-            if not a.list_only:
+            if not a.list_only and not should_pause(r["errors"]):
                 try:
                     r["captions"] = transcript(folder, vid, a.lang)
                 except errors as e:
                     r["errors"]["captions"] = str(e)
-            if a.media:
+            if a.media and not should_pause(r["errors"]):
                 try:
                     media(folder, r, a, ffmpeg)
                 except errors as e:
@@ -311,6 +318,13 @@ def main():
                 r["captions"]["uncaptioned_tail_s"] = round(max(0, r["duration"] - r["captions"]["last_end_s"]), 3)
             failed |= bool(r["errors"])
             index["items"].append(r)
+            if should_pause(r["errors"]):
+                index["error"] = "Login challenge or rate limit. Stop this route and keep completed results."
+                index["unattempted"] = list(videos)[pos:]
+                save(a.out / "index.json", index)
+                print(json.dumps(r, ensure_ascii=False), flush=True)
+                print(index["error"], file=sys.stderr)
+                return 1
             save(a.out / "index.json", index)
             print(json.dumps(r, ensure_ascii=False), flush=True)
     if not index["items"]:

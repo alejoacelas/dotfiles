@@ -21,6 +21,20 @@ class CollectorTests(unittest.TestCase):
         self.folder = self.out / VID
         self.folder.mkdir()
 
+    def test_challenge_stops_batch_but_preserves_prior_results(self):
+        rows = [{"id": name} for name in ["00000000001", "00000000002", "00000000003"]]
+        with patch("sys.argv", ["yt-collect", "--search", "demo", "--out", str(self.out)]), \
+                patch("collect.discover", return_value=rows), \
+                patch("collect.transcript", side_effect=[{"language": "en"}, ValueError("LOGIN_REQUIRED")]) as get:
+            self.assertEqual(collect.main(), 1)
+        self.assertEqual(get.call_count, 2)
+        index = json.loads((self.out / "index.json").read_text())
+        self.assertFalse(index["complete"])
+        self.assertEqual(index["items"][0]["captions"]["language"], "en")
+        self.assertEqual(index["unattempted"], ["00000000003"])
+        self.assertTrue(collect.should_pause({"metadata": "HTTP Error 429: Too Many Requests"}))
+        self.assertFalse(collect.should_pause({"captions": "No captions for this video"}))
+
     def test_timestamp_formats(self):
         self.assertEqual(collect.seconds("1:02:03.045"), 3723.045)
         self.assertEqual(collect.seconds("62:03"), 3723)
