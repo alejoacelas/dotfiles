@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import sys
 import urllib.request
 
 HOME = Path.home()
@@ -14,17 +15,21 @@ ROOT = Path(__file__).resolve().parents[1]
 REGISTRIES = (".claude/skills", ".agents/skills", ".codex/skills", ".gemini/config/skills")
 # Aliases bridge vocabulary gaps where the skill and executable names differ.
 TOOLS = {
-    "search-web": "exa-pp-cli brave-search render-page",
+    "search-web": "web-research exa-pp-cli brave-search render-page",
+    "measure-reach": "measure-reach",
     "use-x": "xread grok brave-search",
     "use-youtube": "yt-collect youtube-pp-cli yt-dlp uv",
     "use-slack": "slk", "use-browser": "agent-chrome agent-browser",
-    "use-services": "linkedin typeform airbnb-pp-cli substack-reader-pp-cli marginalrevolution-pp-cli",
+    "use-airbnb": "airbnb-pp-cli", "use-linkedin": "linkedin",
+    "use-typeform": "typeform", "use-substack": "substack-reader-pp-cli",
+    "use-marginal-revolution": "marginalrevolution-pp-cli",
     "summarize-call": "granola gog", "use-google-docs": "gog gog-suggest",
     "messages": "msgs tg", "organize-folders": "proj", "check-usage": "model-usage",
     "use-other-machines": "mac-run", "load-credentials": "op-agent",
     "stripe-projects": "stripe", "draft-as-me": "codex",
 }
-ALIASES = {"gog": "gmail mail drive sheets docs calendar google",
+ALIASES = {"web-research": "parallel exa search read", "measure-reach": "traffic visits",
+           "gog": "gmail mail drive sheets docs calendar google",
            "gh": "github repository issues pull requests", "dharma": "asana",
            "msgs": "whatsapp signal telegram", "slk": "slack", "xread": "twitter"}
 NOTES = {"use-slack": "Server broker Slack reads are restricted. Do not infer write access.",
@@ -42,17 +47,22 @@ def broker():
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open("http://127.0.0.1:8790/_status", timeout=3) as r:
             routes = json.load(r)
-        print("Broker (readable = credential only):", ", ".join(
-            f"{name}={info['state']}" for name, info in sorted(routes.items())))
+        return {name: info["state"] for name, info in routes.items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
-        print("Broker check failed:", type(err).__name__)
+        return {"error": type(err).__name__}
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("query", nargs="*", help="Keywords, service or command. Omit to list.")
-    p.add_argument("--doctor", action="store_true", help="Check skill links, PATH and server broker status")
+    p = argparse.ArgumentParser(description=__doc__, epilog=(
+        "agent-tools doctor NAME checks installation, never account access. "
+        "Use the listed CLI's --help for features. Check provider usage before batches."))
+    p.add_argument("query", nargs="*", help="Task, service or command. Omit to list.")
+    p.add_argument("--doctor", action="store_true", help="Check links, PATH and broker status")
+    p.add_argument("--json", action="store_true", help="Machine-readable discovery report")
     args = p.parse_args()
+    if args.query[:1] == ["doctor"]:
+        args.doctor = True
+        args.query.pop(0)
     terms = set(re.findall(r"[\w-]+", " ".join(args.query).lower())) - {
         "a", "an", "for", "the", "on", "in", "to", "of", "and", "my", "how", "i", "do", "get"}
     def score(text):
@@ -69,35 +79,52 @@ def main():
         body = path.read_text()
         desc = body.split("description:", 1)[-1].split("\n---", 1)[0].strip().removeprefix(">-").strip()
         commands = TOOLS.get(name, "").split()
-        rank = score(" ".join([name, desc, *commands])) * 4 + score(body)
+        rank = (8 * score(name) + 4 * score(" ".join([desc, *commands]))
+                + score(body) + score(" ".join(ALIASES.get(c, "") for c in commands)))
         if terms and not rank:
             continue
-        row = [f"{name}  {path}", desc]
-        if commands and not args.doctor:
-            available = ", ".join(c for c in commands if shutil.which(c))
-            row.append("Inspect --help: " + available if available else "No matching CLI on PATH. Check --doctor.")
+        row = {"skill": name, "path": str(path), "description": desc,
+               "commands": {c: shutil.which(c) for c in commands}}
         if name in NOTES:
-            row.append(NOTES[name])
-        for script in sorted(path.parent.rglob("*.py")):
-            if not script.name.startswith("test_"):
-                row.append(str(script.relative_to(path.parent)))
+            row["note"] = NOTES[name]
         if args.doctor:
-            linked = [d for d in REGISTRIES if (HOME / d / name / "SKILL.md").is_file()
-                      and (HOME / d / name / "SKILL.md").samefile(path)]
-            row.append("Linked here: " + (", ".join(linked) or "none"))
-            row.extend(f"{c}: {shutil.which(c) or 'missing on PATH'}" for c in commands)
+            row["linked"] = [d for d in REGISTRIES if (HOME / d / name / "SKILL.md").is_file()
+                             and (HOME / d / name / "SKILL.md").samefile(path)]
+            row["scripts"] = [str(script.relative_to(path.parent))
+                              for script in sorted(path.parent.rglob("*.py"))
+                              if not script.name.startswith("test_")]
         rows.append((-rank, name, row))
+    skills = [row for _, _, row in sorted(rows)]
+    matches = {n: shutil.which(n) for n in sorted(names)
+               if not terms or score(n + " " + ALIASES.get(n, ""))}
+    report = {"skills": skills, "commands": matches}
     if args.doctor:
-        broker()
-    matches = [n for n in sorted(names) if not terms or score(n + " " + ALIASES.get(n, ""))]
-    for n in matches:
-        found = shutil.which(n)
-        print(f"{n}: {found or 'missing on PATH'}" + ("  (inspect --help)" if found else ""))
-    for _, _, row in sorted(rows):
-        print("\n  ".join(row))
+        report.update(broker=broker(), scope="Installation only. Broker readable means credential only.")
     if not rows and not matches:
-        p.exit(1, "No local match. Check client connectors or try a shorter keyword.\n")
+        report["error"] = "No local match. Check client connectors or try a shorter keyword."
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        if report.get("broker"):
+            print(report["scope"], report["broker"])
+        for row in skills:
+            print(row["skill"], row["path"])
+            print(" ", row["description"])
+            if row.get("note"):
+                print(" ", row["note"])
+            if args.doctor:
+                print("  Linked here:", ", ".join(row["linked"]) or "none")
+                print("  Scripts:", ", ".join(row["scripts"]) or "none")
+            for cmd, path in row["commands"].items():
+                if args.doctor or path:
+                    print(" ", cmd, "--help" if path else "missing on PATH", path or "")
+        for cmd, path in matches.items():
+            if not any(cmd in row["commands"] for row in skills):
+                print(cmd, path or "missing on PATH")
+        if report.get("error"):
+            print(report["error"], file=sys.stderr)
+    return int("error" in report)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
