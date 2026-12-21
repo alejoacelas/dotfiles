@@ -123,3 +123,36 @@ class TestRead(unittest.TestCase):
         with self.assertRaisesRegex(xread.Unavailable, "timeline pause"):
             xread.Source(refresh=True).timeline(USER, 1)
         self.assertEqual(self.fetch.call_count, 3)
+
+    @patch("xread.sys.platform", "darwin")
+    @patch("xread.shutil.which", return_value="/mock/grok")
+    @patch("xread.subprocess.run")
+    @patch("xread.tracker")
+    def test_grok_gate(self, tracker, run, which):
+        usage = dict(down=False, paused_until=0, week_end=456, weekly_dollars=100, spent_week=75,
+                     cost={"timeline": .59, "xsearch": .85}, today={}, allow_today={},
+                     public_today=0, public_out_until=0, message=None)
+        tracker.return_value = usage
+        with self.assertRaisesRegex(xread.Unavailable, "Weekly"):
+            xread.grok("likes", None, False)
+        usage.update(spent_week=0, public_today=651)
+        with self.assertRaisesRegex(xread.Unavailable, "Public read"):
+            xread.grok("search", "example", False)
+        usage.update(down=True, message="paused")
+        with self.assertRaisesRegex(xread.Unavailable, "paused"):
+            xread.grok("bookmarks", None, True)
+        run.assert_not_called()
+        usage.update(down=False)
+        run.return_value.returncode = 0
+        run.return_value.stdout = '[{"text":"private"}]'
+        result = xread.grok("likes", None, True)
+        self.assertEqual(result["posts"][0]["text"], "private")
+        self.assertNotIn("private", str(tracker.call_args_list))
+        self.assertEqual(tracker.call_args_list[-2].args, ("/take",))
+        self.assertEqual(tracker.call_args_list[-1].args, ("/answered",))
+        run.return_value.returncode = 1
+        run.return_value.stderr = "private"
+        result = xread.grok("likes", None, True)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertNotIn("private", str(result))
+        self.assertEqual(tracker.call_args_list[-1].args, ("/take",))

@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Read public X data through FxTwitter only. No credentials, Grok or paid calls.
+"""Read X as JSON. Public post, profile and timeline use FxTwitter without X credits.
+Only grok-* actions use the connected Grok Bot account on alejo-m4.
 
-    ./xread.py post https://x.com/lkeshre/status/1359532143915933696
-    ./xread.py profile id:28824296
-    ./xread.py timeline @lkeshre --pages 2
-    ./xread.py timeline https://x.com/lkeshre/status/1359532143915933696
-    ./xread.py check
+  xread doctor                    Live public probes (alias: check). Partial = exit 1.
+  xread post https://x.com/lkeshre/status/1359532143915933696
+  xread profile id:28824296       Or @handle or public post URL
+  xread timeline @lkeshre --pages 2
+  xread usage                     Tracker status and estimated costs, no Bot request
+  xread grok-bookmarks            Also grok-likes, grok-timeline and grok-list ID
+  xread grok-thread URL           Also grok-search 'from:HANDLE TOPIC'
 
-A post seeds its author's numeric ID. Handles learned from authors, mentions and
-reposts are verified against the returned profile. A 404 isn't proof of absence.
-Timeline is a sample in provider order, including pinned posts and reposts.
-quote carries a separate author's post. reply_to identifies the parent, when given.
-Use --pages to bound work. All processes sharing the cache use one request per
-second, reuse successes for an hour, cache 404s for a minute and pause on 429.
-A 5xx pauses that operation alone. A failed later page returns status partial
-and exits 1, keeping posts from the verified pages.
+Discover public posts with web search for site:x.com/HANDLE/status TOPIC first.
+Profiles accept a known post URL or user ID when handle resolution fails.
+Article text can be in .post.article.body. Quotes and reposts have separate authors.
+Public requests share a local cache (1 hour), 1 request/s and cooldowns.
+A failed timeline page preserves earlier results. Check status even on exit 1.
+
+Grok requests up to 10 posts per call. Each reserves estimated usage before sending.
+Background work leaves 25% weekly and at least 25% daily public capacity.
+The tracker can impose stricter limits. Never retry an uncertain send.
 """
 import argparse
 import fcntl
@@ -23,6 +27,9 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
+import subprocess
 import sys
 import time
 from urllib.error import HTTPError
@@ -295,19 +302,110 @@ def check(src):
     return result
 
 
+BUDGET = "https://agent-server.tail622085.ts.net/feed/x/budget"
+GROK = ("bookmarks", "likes", "timeline", "list", "thread", "search")
+
+
+def tracker(path="", **fields):
+    body = json.dumps(fields).encode() if fields else None
+    req = Request(BUDGET + path, body, headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(req, timeout=10) as r:
+            data = json.load(r)
+    except HTTPError as e:
+        if e.code == 429:
+            error = json.load(e)
+            raise Unavailable(f"Tracker refused: {error.get('reason')}. Retry at Unix time {error.get('retry_at')}") from e
+        raise Unavailable(f"Tracker HTTP {e.code}") from e
+    if path and data.get("ok") is not True:
+        raise Unavailable("Tracker did not acknowledge the request")
+    return data
+
+
+def allowance():
+    data = tracker()
+    # Include only aggregate usage, never the requested content or private replies.
+    fields = ("down", "message", "paused_until", "week_end", "weekly_dollars", "spent_week",
+              "public_today", "public_out_until", "cost", "today", "allow_today")
+    return {name: data[name] for name in fields}
+
+
+def grok(operation, target, interactive):
+    exe = shutil.which("grok")
+    if not exe or sys.platform != "darwin":
+        raise Unavailable("Use the configured Grok Bot connector on alejo-m4")
+    if operation == "thread" and not re.fullmatch(POST, target):
+        raise ValueError("Expected a public X post URL")
+    if operation == "list" and not target.isdecimal():
+        raise ValueError("Expected a numeric list ID")
+    if target and target.startswith("-"):
+        raise ValueError("Invalid Grok target")
+    # Same categories and read estimates as feed/grokbot.py. The tracker
+    # applies its daily shares atomically in /take. Never claim a user tap.
+    kind = "reports" if operation == "search" else "timeline"
+    reads = {"search": 100, "thread": 30}.get(operation, 0)
+    gate = CACHE / "grok.lock"
+    with gate.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Unavailable("Another Grok read is running. Wait for it to finish.")
+        data = allowance()
+        if data["down"]:
+            raise Unavailable(data["message"] or "Grok Bot is down")
+        estimate = data["cost"]["xsearch" if kind == "reports" else "timeline"]
+        if data["spent_week"] + estimate > data["weekly_dollars"] * (1 if interactive else .75):
+            raise Unavailable(f"Weekly allowance or reserve reached. Reset at Unix time {data['week_end']}")
+        if reads and not interactive and data["public_today"] + reads > 750:
+            raise Unavailable("Public read reserve reached. Retry after 00:00 UTC.")
+        job = "xread-" + secrets.token_hex(12)
+        tracker("/take", kind=kind, reads=reads, id=job)
+        cmd = [exe, operation] + ([target] if target else [])
+        result = {"source": "Grok Bot", "reservation": job, "estimated_usd": estimate}
+        try:
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=420)
+            if run.returncode:
+                match = re.search(r"Reply ID: ([0-9]{8}-[0-9]{6}-[a-f0-9]{8})", run.stderr)
+                if match:
+                    result["reply_id"] = match[1]
+                raise Unavailable("Grok failed or timed out")
+            items = json.loads(run.stdout)
+            if not isinstance(items, list):
+                raise ValueError("Expected a post list")
+            result["posts"] = items
+            tracker("/answered", id=job)
+        except (Unavailable, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            result.update(status="partial" if "posts" in result else "unavailable",
+                          reason=f"{type(e).__name__} after reservation. Do not resend. Check the reply and tracker.")
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["post", "profile", "timeline", "check"])
+    parser.add_argument("action", choices=["post", "profile", "timeline", "check", "doctor", "usage",
+                                           *["grok-" + op for op in GROK]])
     parser.add_argument("target", nargs="?")
+    parser.add_argument("--json", action="store_true", help="JSON is the default")
+    parser.add_argument("--interactive", action="store_true", help="Grok only, for a current direct user request")
     parser.add_argument("--pages", type=int, default=1, choices=range(1, 11))
     parser.add_argument("--refresh", action="store_true", help="Bypass cache, respecting shared limits")
     args = parser.parse_args()
-    if (args.action == "check") != (args.target is None):
-        parser.error("Provide a target except for check")
-    src = Source(args.refresh or args.action == "check")
-    result = {"source": "FxTwitter", "requests": src.requests, "status": "ok"}
+    no_target = args.action in ("check", "doctor", "usage", "grok-timeline", "grok-bookmarks", "grok-likes")
+    if no_target != (args.target is None) or args.target == "":
+        parser.error("Unexpected or missing target. See xread --help")
+    paid = args.action.startswith("grok-")
+    if args.interactive and not paid:
+        parser.error("--interactive only applies to grok-*")
+    src = Source(args.refresh or args.action in ("check", "doctor"))
+    result = {"source": "Grok Bot" if paid or args.action == "usage" else "FxTwitter",
+              "requests": src.requests, "status": "ok"}
     try:
-        if args.action == "check":
+        if args.action == "usage":
+            result.update(allowance())
+            result["background_reserve_fraction"] = .25
+        elif paid:
+            result.update(grok(args.action[5:], args.target, args.interactive))
+        elif args.action in ("check", "doctor"):
             result.update(check(src))
         elif args.action == "post":
             result["post"] = src.post(args.target)
