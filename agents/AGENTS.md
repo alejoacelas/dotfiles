@@ -93,6 +93,12 @@ a hard cap. If useful work would cost materially more, ask once for a total budg
 with the estimate and what the extra spend buys. Purchases, top-ups, subscriptions
 and new recurring charges still need approval.
 
+For background work, leave 25% of each known shared daily or weekly quota
+for interactive requests unless I explicitly prioritize the batch. Pace the
+rest until reset. Share one allocation across workers. If remaining capacity
+is unknown, sample conservatively and avoid parallel bursts. On a rate limit,
+pause the affected calls, respect the reset time and keep completed results.
+
 ## Tools
 
 When opening any Claude Code or Codex session, use
@@ -102,8 +108,8 @@ restricted permissions.
 
 Reach Gmail, Drive, Docs and Calendar with `gog`, Slack with the `use-slack` skill,
 Signal, WhatsApp and Telegram with the `messages` skill,
-Granola with `granola`, Asana with `dharma`, Typeform with `typeform` and Exa search
-with `exa-pp-cli websearch` and `contents`. Calls already filed are tidied in
+Granola with `granola`, Asana with `dharma`, Typeform with `typeform` and paid web research
+with `web-research` (uses `exa-pp-cli` where installed). Calls already filed are tidied in
 `systems/desk/comms/`; use `granola` for unfiled calls and raw transcripts. Ask before
 changing or deleting a Typeform form you did not create.
 The claude.ai connectors are blocked in `claude/settings.json`, so a session works the
