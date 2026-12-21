@@ -7,6 +7,8 @@
 """
 import argparse, datetime, glob, json, os
 
+from archive_status import check
+
 ARCHIVE = os.path.expanduser("~/.local/share/signal-archive")
 
 def envelopes():
@@ -16,11 +18,13 @@ def envelopes():
                 yield json.loads(line)["envelope"]
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("doctor", nargs="?", choices=["doctor"], help="Check availability without reading messages")
     p.add_argument("--chat")
     p.add_argument("--since", help="YYYY-MM-DD, local time")
     p.add_argument("--json", action="store_true")
     a = p.parse_args()
+    check(ARCHIVE, a)
     since = datetime.datetime.fromisoformat(a.since).timestamp() * 1000 if a.since else 0
 
     envs = list(envelopes())

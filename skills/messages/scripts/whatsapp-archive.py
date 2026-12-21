@@ -11,6 +11,8 @@ Mac, from the WhatsApp app's database, which holds the names Alejo sees in the a
 """
 import argparse, datetime, glob, json, os, sqlite3
 
+from archive_status import check
+
 ARCHIVE = os.path.expanduser("~/.local/share/whatsapp-archive")
 APP_DIR = os.path.expanduser("~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared")
 NOISE = {"messageContextInfo", "senderKeyDistributionMessage"}
@@ -85,7 +87,8 @@ def ts_of(r):
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("doctor", nargs="?", choices=["doctor"], help="Check availability without reading messages")
     p.add_argument("--chat", help="part of a chat's name, a number or a jid")
     p.add_argument("--since", help="YYYY-MM-DD, local time")
     p.add_argument("-n", type=int, help="only the newest N messages")
@@ -94,6 +97,7 @@ def main():
     p.add_argument("--status", action="store_true", help="include status updates")
     p.add_argument("--json", action="store_true")
     a = p.parse_args()
+    check(ARCHIVE, a)
     since = datetime.datetime.fromisoformat(a.since).timestamp() if a.since else 0
 
     names, push, msgs, failed = {}, {}, {}, {}
