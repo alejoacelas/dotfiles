@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from public_web import check_url
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -40,9 +41,7 @@ def call(auth, action, value):
     if action == "search":
         data.update(search_queries=[value], advanced_settings={"max_results": 5})
     else:
-        url = urllib.parse.urlsplit(value)
-        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
-            raise ValueError("Expected a public URL")
+        check_url(value)
         data.update(urls=[value], advanced_settings={"full_content": True})
     req = urllib.request.Request(base + "/v1/" + action, json.dumps(data).encode(), headers)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=50) as response:
@@ -55,6 +54,9 @@ def main():
     parser.add_argument("values", nargs="+", help="One or more queries or public URLs")
     args = parser.parse_args()
     try:
+        if args.action == "extract":
+            for value in args.values:
+                check_url(value)
         auth = client()
         for i, value in enumerate(args.values, 1):
             row = call(auth, args.action, value)

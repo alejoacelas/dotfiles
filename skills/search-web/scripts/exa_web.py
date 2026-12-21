@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from public_web import check_url
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -19,6 +20,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def run(args):
     search = args.action == "search"
+    if not search:
+        check_url(args.url)
     headers = {"Content-Type": "application/json"}
     if platform.system() == "Darwin":
         local = Path.home() / ".local/bin"
@@ -63,10 +66,6 @@ def main():
     search.add_argument("--type", choices=("auto", "lite", "deep"), default="auto")
     actions.add_parser("contents").add_argument("url")
     args = parser.parse_args()
-    if args.action == "contents":
-        url = urllib.parse.urlsplit(args.url)
-        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
-            parser.error("Expected a public HTTP(S) URL without credentials.")
     try:
         route, data = run(args)
         print(json.dumps({"transport": route, **data}, ensure_ascii=False))

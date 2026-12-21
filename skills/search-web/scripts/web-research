@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Search public sources or read known public pages. Every input is one metered call."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+import exa_web
+import parallel_web
+from public_web import check_url
+
+# USD/1000 for five hits with highlights and full page reads, checked 2026-12-21.
+RATES = {"auto": 7, "lite": 4, "deep": 12, "fast": 1, "read": 1}
+SOURCES = ["https://exa.ai/docs/admin/pricing", "https://docs.parallel.ai/getting-started/pricing"]
+STATE = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "web-research"
+LOG = STATE / "receipts.jsonl"
+
+
+def arguments():
+    p = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Use only public inputs. Never paste secrets or private links. JSON Lines, one per item. "
+        "No automatic retries. Check item numbers before resuming. "
+        "For missing links inspect the original HTML or sitemap. For current facts verify the live page. "
+        "Other options: brave-search on the main Mac for another index, "
+        "https://r.jina.ai/PUBLIC_URL for missing content. Check upstream warnings."))
+    p.add_argument("--json", action="store_true", help="JSON Lines output (default)")
+    actions = p.add_subparsers(dest="action", required=True)
+    for action, help_text in [
+        ("search", "Find five results per query, default Exa Auto"),
+        ("read", "Fetch full text per public URL, default Parallel Fast"),
+        ("estimate", "Price a batch without sending requests"),
+        ("usage", "Summarize this host's web-research receipts, excluding direct API and CLI use"),
+        ("doctor", "Check local routes without sending billable requests")]:
+        sub = actions.add_parser(action, help=help_text, description=help_text)
+        sub.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+        if action in ("usage", "doctor"):
+            continue
+        sub.add_argument("--provider", choices=["exa", "parallel"],
+                         help="Use one provider for every item. Overrides the read or search default.")
+        if action != "read":
+            sub.add_argument("--type", choices=["auto", "lite", "deep"], help="Exa only. Parallel uses Fast.")
+        if action == "estimate":
+            sub.add_argument("--searches", type=int, default=0)
+            sub.add_argument("--reads", type=int, default=0)
+        else:
+            sub.add_argument("items", nargs="+", metavar="QUERY" if action == "search" else "PUBLIC_URL")
+    args = p.parse_args()
+    if getattr(args, "provider", None) == "parallel" and getattr(args, "type", None):
+        p.error("--type is for Exa searches")
+    if args.action == "estimate" and (min(args.searches, args.reads) < 0 or not args.searches + args.reads):
+        p.error("Supply nonnegative counts with at least one search or read")
+    return args
+
+
+def doctor():
+    if platform.system() == "Darwin":
+        op = (Path.home() / ".local/bin/op-agent").is_file()
+        cli = (Path.home() / ".local/bin/exa-pp-cli").is_file() or shutil.which("exa-pp-cli")
+        vault = "mac-vault" if op else "missing op-agent"
+        return {"exa": "exa-pp-cli" if cli else vault, "parallel": vault,
+                "note": "Local executable check only. Verify authentication with a permitted small request."}
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            "http://127.0.0.1:8790/_status", timeout=4) as response:
+        routes = json.load(response)
+    return {**{k: routes.get(k, {}).get("state", "missing") for k in ("exa", "parallel")},
+            "note": "Broker readable means a credential exists. No paid probe was made."}
+
+
+def usage():
+    totals = {"reported_usd": 0, "estimated_usd": 0, "unknown_charges": 0, "calls": 0}
+    if LOG.exists():
+        with LOG.open() as stream:
+            for line in stream:
+                row = json.loads(line)
+                totals["calls"] += 1
+                if row.get("usd") is None:
+                    totals["unknown_charges"] += 1
+                else:
+                    totals[row["basis"] + "_usd"] += row["usd"]
+    return {"scope": "web-research on this host, all time", "log": str(LOG),
+            **{k: round(v, 6) for k, v in totals.items()}, "rates_per_1000_usd": RATES,
+            "sources": SOURCES, "quota_remaining": None,
+            "quota_policy": "Keep 25% of known shared reset quotas for interactive use. Metered USD is separate."}
+
+
+def emit(row):
+    print(json.dumps(row, ensure_ascii=False), flush=True)
+
+
+def execute(args, provider, mode):
+    seen = set()
+    for n, value in enumerate(args.items, 1):
+        if value in seen:
+            emit({"item": n, "error": "Duplicate input. Deduplicate the batch. No requests sent."})
+            return 2
+        seen.add(value)
+        try:
+            if not value.strip():
+                raise ValueError()
+            if args.action == "read":
+                check_url(value)
+            else:
+                for link in re.findall(r"https?://[^\s]+", value, re.I):
+                    check_url(link)
+        except (ValueError, UnicodeError):
+            emit({"item": n, "error": "Invalid or potentially private input. No requests sent."})
+            return 2
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    failed = False
+    auth = parallel_web.client() if provider == "parallel" else None
+    with os.fdopen(os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "a") as log:
+        for n, value in enumerate(args.items, 1):
+            receipt = {"at": datetime.now(timezone.utc).isoformat(), "provider": provider,
+                       "operation": args.action, "mode": mode, "usd": None, "basis": "unknown"}
+            thread = os.environ.get("BB_THREAD_ID", "")
+            if re.fullmatch(r"thr_[a-zA-Z0-9_-]+", thread):
+                receipt["thread"] = thread
+            fatal = False
+            data = {}
+            try:
+                if provider == "parallel":
+                    data = parallel_web.call(auth, "search" if args.action == "search" else "extract", value)
+                    receipt.update(usd=0.001, basis="estimated")
+                else:
+                    route, data = exa_web.run(argparse.Namespace(
+                        action="search" if args.action == "search" else "contents",
+                        type=mode, url=value, query=value))
+                    receipt["transport"] = route
+                    amount = data.get("costDollars", {}).get("total")
+                    if amount is not None:
+                        receipt.update(usd=float(amount), basis="reported")
+                receipt["request_id"] = data.get("requestId") or data.get("search_id") or data.get("extract_id")
+                results = data.get("results") or []
+                if data.get("errors") or any(x.get("status") != "success" for x in data.get("statuses", [])):
+                    receipt["status"] = "item_error"
+                elif not results or (args.action == "read" and not (
+                        results[0].get("text") or results[0].get("full_content") or "").strip()):
+                    receipt["status"] = "empty"
+                else:
+                    receipt["status"] = "ok"
+                if receipt["usd"] is None:
+                    fatal = True
+                    receipt["error"] = "Missing cost. Check usage before continuing."
+            except urllib.error.HTTPError as exc:
+                receipt.update(status="http_error", http=exc.code, retry_after=exc.headers.get("Retry-After"))
+                fatal = True
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, SystemExit) as exc:
+                receipt.update(status="request_error", error=type(exc).__name__)
+                if isinstance(exc, subprocess.CalledProcessError):
+                    receipt.update(command=Path(exc.cmd[0]).name, exit_code=exc.returncode)
+                fatal = True
+            if fatal:
+                receipt["unattempted"] = len(args.items) - n
+                receipt["next_step"] = "Stop. Check provider status and receipts before retrying this item."
+            log.write(json.dumps(receipt) + "\n")
+            log.flush()
+            emit({"item": n, **receipt, "response": data})
+            if fatal:
+                return 1
+            failed |= receipt["status"] != "ok"
+    return int(failed)
+
+
+def main():
+    args = arguments()
+    if args.action == "usage":
+        emit(usage())
+    elif args.action == "doctor":
+        info = doctor()
+        emit(info)
+        return int(any(info[k].startswith(("missing", "unreadable", "rejected")) for k in ["exa", "parallel"]))
+    else:
+        provider = args.provider or ("parallel" if args.action == "read" else "exa")
+        mode = "fast" if provider == "parallel" else getattr(args, "type", None) or "auto"
+        if args.action == "estimate":
+            emit({"search": mode, "read": args.provider or "parallel",
+                  "estimated_usd": (RATES[mode] * args.searches + RATES["read"] * args.reads) / 1000,
+                  "sources": SOURCES})
+        else:
+            return execute(args, provider, "read" if args.action == "read" else mode)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        emit({"error": type(exc).__name__, "next_step": "Check local receipt access, credentials and doctor. Inspect previous items before resuming."})
+        sys.exit(1)
