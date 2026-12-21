@@ -41,6 +41,10 @@ def arguments():
         ("doctor", "Check local routes without sending billable requests")]:
         sub = actions.add_parser(action, help=help_text, description=help_text)
         sub.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+        if action == "usage":
+            sub.add_argument("--all-hosts", action="store_true",
+                             help="From alejo-m4, include Air and agent-server summaries over SSH")
+            sub.add_argument("--thread", help="Only receipts tagged with this BB thread ID")
         if action in ("usage", "doctor"):
             continue
         sub.add_argument("--provider", choices=["exa", "parallel"],
@@ -53,6 +57,8 @@ def arguments():
         else:
             sub.add_argument("items", nargs="+", metavar="QUERY" if action == "search" else "PUBLIC_URL")
     args = p.parse_args()
+    if getattr(args, "thread", None) is not None and not re.fullmatch(r"thr_[a-zA-Z0-9_-]+", args.thread):
+        p.error("Expected a BB thread ID")
     if getattr(args, "provider", None) == "parallel" and getattr(args, "type", None):
         p.error("--type is for Exa searches")
     if args.action == "estimate" and (min(args.searches, args.reads) < 0 or not args.searches + args.reads):
@@ -74,21 +80,52 @@ def doctor():
             "note": "Broker readable means a credential exists. No paid probe was made."}
 
 
-def usage():
+def usage(thread=None):
     totals = {"reported_usd": 0, "estimated_usd": 0, "unknown_charges": 0, "calls": 0}
+    providers = {}
     if LOG.exists():
         with LOG.open() as stream:
             for line in stream:
                 row = json.loads(line)
+                if thread and row.get("thread") != thread:
+                    continue
+                providers[row["provider"]] = providers.get(row["provider"], 0) + 1
                 totals["calls"] += 1
                 if row.get("usd") is None:
                     totals["unknown_charges"] += 1
                 else:
                     totals[row["basis"] + "_usd"] += row["usd"]
     return {"scope": "web-research on this host, all time", "log": str(LOG),
+            "thread": thread, "calls_by_provider": providers,
             **{k: round(v, 6) for k, v in totals.items()}, "rates_per_1000_usd": RATES,
             "sources": SOURCES, "quota_remaining": None,
             "quota_policy": "Keep 25% of known shared reset quotas for interactive use. Metered USD is separate."}
+
+
+def combined_usage(thread):
+    if Path.home() != Path("/Users/alejo") or platform.system() != "Darwin":
+        raise ValueError("Only available from the main Mac")
+    hosts = {"alejo-m4": usage(thread)}
+    errors = {}
+    for host in ["mac-air-2", "agent-server"]:
+        cmd = ["sudo", "-n", "-iu", "agent"] if host == "agent-server" else []
+        cmd += ["web-research", "usage", "--json"]
+        if thread:
+            cmd += ["--thread", thread]
+        try:
+            raw = subprocess.check_output(
+                ["ssh", "-oBatchMode=yes", "-oConnectTimeout=5", host, *cmd],
+                stderr=subprocess.DEVNULL, timeout=15, stdin=subprocess.DEVNULL)
+            data = json.loads(raw)
+            if data.get("thread") != thread or not isinstance(data.get("calls"), int):
+                raise ValueError("Invalid remote summary")
+            hosts[host] = data
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
+            errors[host] = type(exc).__name__
+    keys = ("calls", "estimated_usd", "reported_usd", "unknown_charges")
+    return {"scope": "web-research only", "thread": thread, "hosts": hosts,
+            "errors": errors, "complete": not errors,
+            **{k: round(sum(h[k] for h in hosts.values()), 6) for k in keys}}
 
 
 def emit(row):
@@ -172,7 +209,15 @@ def execute(args, provider, mode):
 def main():
     args = arguments()
     if args.action == "usage":
-        emit(usage())
+        if args.all_hosts:
+            try:
+                summary = combined_usage(args.thread)
+            except ValueError as e:
+                emit({"error": str(e)})
+                return 2
+            emit(summary)
+            return int(not summary["complete"])
+        emit(usage(args.thread))
     elif args.action == "doctor":
         info = doctor()
         emit(info)
