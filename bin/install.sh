@@ -126,6 +126,7 @@ git -C "$DOTFILES" config core.hooksPath hooks
 link bin/proj "$HOME/.local/bin/proj"
 link bin/op-agent "$HOME/.local/bin/op-agent"
 link bin/agent-chrome "$HOME/.local/bin/agent-chrome"
+link skills/find-tools/find.py "$HOME/.local/bin/agent-tools"
 link skills/search-web/scripts/brave.py "$HOME/.local/bin/brave-search"
 link skills/use-x/scripts/xread.py "$HOME/.local/bin/xread"
 link skills/use-youtube/scripts/collect.py "$HOME/.local/bin/yt-collect"
