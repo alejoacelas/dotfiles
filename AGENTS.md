@@ -41,3 +41,7 @@ for private skills. Reserve
 Run `bin/install.sh` after adding a skill. Keep installed skill
 registries as real directories. `summarize-call` is the official call workflow;
 do not restore the retired `granola-transcript` skill.
+
+Parallel search and extract use 1Password account `my.1password.com`, field
+`credential`, item `PARALLEL_API_KEY — agent search` in `mac-agents` on Macs
+and item `parallel` in `server-agents` through the agent server’s broker.
