@@ -3,9 +3,12 @@
 
 import argparse
 import datetime as dt
+import fcntl
 import html
 import json
+import os
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -97,6 +100,23 @@ def read(url, parse, domain):
     return {"url": url, **result}
 
 
+def read_rank(domain):
+    # Concurrent agents on the same host share Tranco's one-request-per-second limit.
+    path = os.path.join(tempfile.gettempdir(), f"reach-tranco-{os.getuid()}.lock")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        last = float(lock.read() or 0)
+        elapsed = time.monotonic() - last
+        if 0 <= elapsed < 1.1:
+            time.sleep(1.1 - elapsed)
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(time.monotonic()))
+        lock.flush()
+        return read(f"https://tranco-list.eu/api/ranks/domain/{domain}", tranco, domain)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("domains", nargs="+", help="Public domains or URLs. Only the hostname is sent.")
@@ -112,11 +132,9 @@ def main():
             continue
         if domain in seen:
             continue
-        if seen:
-            time.sleep(1.05)  # Tranco limits requests to one per second.
         seen.add(domain)
         traffic = read(f"https://www.semrush.com/website/{domain}/overview/", semrush, domain)
-        rank = read(f"https://tranco-list.eu/api/ranks/domain/{domain}", tranco, domain)
+        rank = read_rank(domain)
         print(json.dumps({"domain": domain, "checked": dt.date.today().isoformat(),
                           "semrush": traffic, "tranco": rank}), flush=True)
         if any(source["status"] == "error" for source in (traffic, rank)):
