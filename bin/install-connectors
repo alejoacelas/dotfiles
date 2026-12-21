@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Install connector entry points only, without replacing host settings or credentials.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+connect() {
+  local source="$root/$1" dest="$HOME/$2"
+  test -e "$source" || { echo "Missing $source" >&2; exit 1; }
+  if [[ "$dest" -ef "$source" ]]; then return; fi
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "Existing path belongs to another installation: $dest" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$dest")"
+  ln -s "$source" "$dest"
+}
+for registry in .agents/skills .claude/skills .codex/skills .gemini/config/skills; do
+  # The Air has a legacy synced Codex directory. Its local skills use .agents.
+  if [[ -L "$HOME/$registry" ]]; then
+    echo "Skipping linked registry $registry" >&2
+    continue
+  fi
+  if [[ "$registry" == .gemini/* && ! -d "$HOME/$registry" ]]; then continue; fi
+  for skill in find-tools search-web measure-reach use-x use-youtube use-slack messages use-browser \
+      use-airbnb use-linkedin use-typeform use-substack use-marginal-revolution; do
+    connect "skills/$skill" "$registry/$skill"
+  done
+done
+connect skills/find-tools/find.py .local/bin/agent-tools
+connect skills/measure-reach/reach.py .local/bin/measure-reach
+connect skills/search-web/scripts/web-research .local/bin/web-research
+connect skills/use-x/scripts/xread.py .local/bin/xread
+if [[ "$(uname)" == Darwin ]]; then
+  connect bin/typeform .local/bin/typeform
+  connect skills/search-web/scripts/brave.py .local/bin/brave-search
+fi
