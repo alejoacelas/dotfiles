@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Weekly read-only connector checks. Only fixed status labels leave the machine."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+HOSTS = {"/Users/alejo": "alejo-m4", "/Users/alejo-m1": "mac-air-2", "/home/agent": "agent-server"}
+SHARE = Path("/srv/agent-share/connector-health")
+HOST = HOSTS.get(str(Path.home()))
+ENV = dict(os.environ, SLK_READONLY="1", PATH=f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+SKILLS = "find-tools search-web measure-reach use-x use-youtube use-slack messages use-browser use-airbnb use-linkedin use-typeform use-substack use-marginal-revolution".split()
+
+
+def probe(command, validate, json_output=True):
+    try:
+        r = subprocess.run(command, cwd=ROOT, env=ENV, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=100)
+        if r.returncode:
+            detail = (r.stderr + r.stdout).lower()
+            for marker, label in [("login_required", "login challenge"), ("sign in to confirm", "login challenge"),
+                                  ("429", "rate limited"), ("unauthorized", "auth failed")]:
+                if marker in detail:
+                    return label
+            return f"exit {r.returncode}"
+        return "ok" if validate(json.loads(r.stdout) if json_output else r.stdout) else "wrong result"
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    except FileNotFoundError:
+        return "missing command"
+    except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError):
+        return "invalid response"
+
+
+def run():
+    checks = {}
+    registries = [".agents/skills", ".claude/skills"]
+    if HOST != "mac-air-2":
+        registries.append(".codex/skills")
+    if HOST == "alejo-m4":
+        registries.append(".gemini/config/skills")
+    for skill in SKILLS:
+        expected = ROOT / "skills" / skill / "SKILL.md"
+        for registry in registries:
+            f = Path.home() / registry / skill / "SKILL.md"
+            if not f.is_file() or f.resolve() != expected:
+                checks[registry + "/" + skill] = "missing or wrong link"
+    checks["installation"] = "ok" if not checks else "link error"
+    checks["diagnostics"] = probe(["agent-tools", "doctor", "youtube", "--json"],
+                                  lambda r: r["skills"][0]["skill"] == "use-youtube")
+    for provider in ("exa", "parallel"):
+        for action, target in [("search", "IANA example domains"), ("read", "https://www.iana.org/help/example-domains")]:
+            def valid(row):
+                hits = row["response"]["results"]
+                if row["status"] != "ok" or not hits:
+                    return False
+                if action == "search":
+                    return any("iana.org/" in hit["url"] and "example" in str(hit).lower() for hit in hits)
+                return "documentation" in (hits[0].get("text") or hits[0]["full_content"]).lower()
+            checks[provider + " " + action] = probe(["web-research", action, "--provider", provider, target], valid)
+            if checks[provider + " " + action] in ("rate limited", "auth failed"):
+                break
+    checks["traffic"] = probe(["measure-reach", "doctor"], lambda d:
+                              d["tranco"]["rank"] > 0 and d["semrush"]["latest_month"] and d["myea.blog"] == "ok")
+    checks["X post"] = probe(["xread", "post", "1359532143915933696", "--refresh"],
+                             lambda d: d["post"]["id"] == "1359532143915933696" and d["post"]["text"])
+    checks["YouTube dependencies"] = probe(["yt-collect", "doctor"], lambda d: d["status"] == "ok")
+    checks["YouTube captions"] = probe(["youtube-pp-cli", "youtube", "videos-transcript",
+        "https://www.youtube.com/watch?v=lNi5UFpales", "--no-cache", "--format", "json", "--lang", "en"],
+        lambda d: d["videoId"] == "lNi5UFpales" and len(d["segments"]) > 2)
+    checks["Substack"] = probe(["substack-reader-pp-cli", "read", "astralcodexten/your-book-review-why-nations-fail",
+        "--no-store", "--json"], lambda d: d["full"] and len(d["body_markdown"]) > 500)
+    checks["Airbnb"] = probe(["airbnb-pp-cli", "airbnb-listing", "search", "Bucaramanga, Colombia",
+        "--city", "Bucaramanga", "--amenities", "47", "--json"], lambda d: len(d["results"]) > 0)
+    checks["Marginal Revolution"] = probe(["marginalrevolution-pp-cli", "latest", "--limit", "1", "--json"],
+                                         lambda d: "marginalrevolution.com/" in d[0]["link"])
+    if HOST != "mac-air-2":
+        for app in ("whatsapp", "signal"):
+            checks[app + " archive"] = probe([f"skills/messages/scripts/{app}-archive.py", "doctor", "--json"],
+                                            lambda d: d["nonempty_files"] > 0)
+        checks["Telegram client"] = probe(["tg", "--help"], bool, False)
+    if HOST == "agent-server":
+        checks["Slack broker"] = probe(["agent-tools", "doctor", "slack", "--json"],
+                                      lambda d: d["broker"]["slack-ai-uplift"] == "live")
+    else:
+        checks["Typeform identity"] = probe(["typeform", "me", "--json"], lambda d: bool(d.get("user_id") or d.get("email")))
+    if HOST == "alejo-m4":
+        checks["Slack auth"] = probe(["slk", "--json", "auth"], bool)
+        checks["Chrome connection"] = probe(["agent-chrome", "connector-health", "tab", "list"], bool, False)
+        checks["LinkedIn client"] = probe(["linkedin", "profile", "--help"], lambda s: "--source" in s, False)
+        checks["Grok tracker"] = probe(["xread", "usage"], lambda d: "weekly_dollars" in d)
+    return {"host": HOST, "time": datetime.now(timezone.utc).isoformat(), "checks": checks}
+
+
+def publish(report):
+    # No agent-server access to the Macs is needed. Publish by atomic rename.
+    name = HOST + ".json"
+    remote = (f"set -e; umask 027; cd {SHARE}; tmp=$(mktemp .health.XXXXXXXX); "
+              f"cat > \"$tmp\"; chmod 640 \"$tmp\"; mv \"$tmp\" {name}")
+    subprocess.run(["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "agent-server", remote],
+                   text=True, input=json.dumps(report), check=True, timeout=30)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("mode", choices=["local", "publish", "weekly"])
+    mode = p.parse_args().mode
+    if not HOST or (mode == "weekly" and HOST != "agent-server") or (mode == "publish" and HOST == "agent-server"):
+        p.error("Use publish on the Macs, weekly as agent on the server")
+    report = run()
+    if mode == "publish":
+        publish(report)
+    if mode != "weekly":
+        print(json.dumps(report))
+        return
+    reports = [report]
+    for host in ("alejo-m4", "mac-air-2"):
+        try:
+            r = json.loads((SHARE / (host + ".json")).read_text())
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(r["time"])
+            if r["host"] != host or not 0 <= age.total_seconds() < 4 * 86400 or not r["checks"]:
+                raise ValueError()
+            reports.append(r)
+        except (OSError, ValueError, KeyError, TypeError):
+            reports.append({"host": host, "checks": {"report": "missing or stale"}})
+    failures = {r["host"]: {k: v for k, v in r["checks"].items() if v != "ok"} for r in reports}
+    print(json.dumps({"failed": failures, "reports": reports}))
+    return int(any(failures.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
