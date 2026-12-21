@@ -29,6 +29,11 @@ connect skills/find-tools/find.py .local/bin/agent-tools
 connect skills/measure-reach/reach.py .local/bin/measure-reach
 connect skills/search-web/scripts/web-research .local/bin/web-research
 connect skills/use-x/scripts/xread.py .local/bin/xread
+if command -v uv >/dev/null && command -v youtube-pp-cli >/dev/null; then
+  connect skills/use-youtube/scripts/collect.py .local/bin/yt-collect
+else
+  echo "yt-collect needs uv and youtube-pp-cli" >&2
+fi
 if [[ "$(uname)" == Darwin ]]; then
   connect bin/typeform .local/bin/typeform
   connect skills/search-web/scripts/brave.py .local/bin/brave-search
