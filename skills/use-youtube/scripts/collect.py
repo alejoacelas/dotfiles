@@ -3,23 +3,27 @@
 # requires-python = ">=3.11"
 # dependencies = ["imageio-ffmpeg==0.8.2", "yt-dlp[default]==2026.12.12"]
 # ///
-"""Collect public YouTube evidence with yt-dlp and youtube-pp-cli.
+"""Collect public YouTube evidence. Each selected video produces one JSON line.
 
-./collect.py --search 'NASA Goddard how moon works explained NASA Science' --limit 8 \
-  --channel 'NASA Goddard' --min-views 100000 --out /tmp/moon
-./collect.py --video lNi5UFpales --media --at 00:17 01:09 --out /tmp/moon
-./collect.py --feed https://www.youtube.com/@PostHog/videos --limit 30 --list-only --out /tmp/channel
+yt-collect doctor                   Check dependencies locally, no YouTube calls
+yt-collect usage --out DIR          Summarize the most recent batch in DIR
+yt-collect --search 'NASA Moon' --limit 30 --min-views 1000 --min-seconds 120 --list-only --out DIR
+yt-collect --feed https://www.youtube.com/@PostHog/videos --limit 10 --out DIR
+yt-collect --video URL1 URL2 --lang es --out DIR
+yt-collect --video lNi5UFpales --media --frames 8 --at 00:17 01:09 --out DIR
+yt-collect --video lNi5UFpales --media --frames 0 --at 1:02.500 --out DIR
 
-Limit applies before filters. Use a dedicated output directory. Successful captions
-and media there are reused by ID. Supply --frames 0 --at 1:02.500 for a precise
-follow-up. frame_captions lists each visible cue at the requested times.
-The latest batch replaces index.json. A partial
-batch exits 1, an empty selection exits 2. Only save media you may download.
+Limit applies before filters. Remove --list-only for timed captions. Each run
+replaces index.json, including exclusions and per-item errors. Save it before
+a narrower follow-up. Reuse DIR to reuse cached media and captions by ID.
+Inspect frame_captions to compare speech with images. Partial results exit 1,
+no matches exit 2. Download only where permitted. No API quota is reported.
 """
 import argparse
 import datetime as dt
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -197,11 +201,13 @@ def media(folder, item, args, ffmpeg):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    source = p.add_mutually_exclusive_group(required=True)
+    p.add_argument("--json", action="store_true", help="JSON lines are the default")
+    p.add_argument("action", choices=["doctor", "usage"], nargs="?", help="Local diagnostics or batch totals")
+    source = p.add_mutually_exclusive_group()
     source.add_argument("--search")
     source.add_argument("--feed", type=youtube_url, help="channel videos tab or playlist URL")
     source.add_argument("--video", nargs="+", type=video_id)
-    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--out", type=Path, help="dedicated batch directory, required except for doctor")
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--channel", help="exact channel name, case insensitive")
     p.add_argument("--min-views", type=int)
@@ -221,6 +227,36 @@ def main():
             if argv[n].startswith("-") and VIDEO_ID.fullmatch(argv[n]):
                 argv[n] = "https://youtu.be/" + argv[n]
     a = p.parse_args(argv)
+    if a.action and any(v is not None for v in (a.video, a.search, a.feed)):
+        p.error("Do not combine doctor or usage with a collection")
+    if a.action == "doctor":
+        deps = {"discovery": shutil.which("yt-dlp"), "captions": shutil.which("youtube-pp-cli")}
+        try:
+            deps["media_processor"] = get_ffmpeg_exe()
+        except RuntimeError:
+            deps["media_processor"] = None
+        ok = all(deps.values())
+        print(json.dumps({"status": "ok" if ok else "partial", "dependencies": deps,
+                          "live_access": "untested", "next": "Check one public video before a batch."}))
+        return int(not ok)
+    if not a.out:
+        p.error("--out DIR is required")
+    if a.action == "usage":
+        try:
+            index = json.loads((a.out / "index.json").read_text())
+            rows = index["items"]
+            print(json.dumps({"complete": index["complete"], "selected": len(rows),
+                              "failed": sum(bool(row["errors"]) for row in rows),
+                              "excluded": len(index["excluded"]), "error": index.get("error"),
+                              "captions": sum(bool(row.get("captions")) for row in rows),
+                              "frames": sum(len(row.get("frames", {})) for row in rows),
+                              "remaining_quota": None}))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(json.dumps({"error": f"Cannot read batch index: {e}"}))
+            return 1
+        return 0
+    if not (a.video or a.search or a.feed):
+        p.error("Choose --video, --search or --feed")
     if a.limit < 1 or a.frames < 0 or not re.fullmatch(r"[a-zA-Z0-9-]+", a.lang):
         p.error("Invalid limit, frame count or language")
     if (a.list_only and a.media) or (a.at and not a.media):
