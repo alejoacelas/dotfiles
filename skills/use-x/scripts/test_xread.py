@@ -129,13 +129,13 @@ class TestRead(unittest.TestCase):
     @patch("xread.subprocess.run")
     @patch("xread.tracker")
     def test_grok_gate(self, tracker, run, which):
-        usage = dict(down=False, paused_until=0, week_end=456, weekly_dollars=100, spent_week=75,
-                     cost={"timeline": .59, "xsearch": .85}, today={}, allow_today={},
+        usage = dict(down=False, paused_until=0, week_end=456, used_pct=75,
+                     cost_pct={"timeline": 1.3, "xsearch": 1.85}, today={}, allow_today={},
                      public_today=0, public_out_until=0, message=None)
         tracker.return_value = usage
         with self.assertRaisesRegex(xread.Unavailable, "Weekly"):
             xread.grok("likes", None, False)
-        usage.update(spent_week=0, public_today=651)
+        usage.update(used_pct=0, public_today=651)
         with self.assertRaisesRegex(xread.Unavailable, "Public read"):
             xread.grok("search", "example", False)
         usage.update(down=True, message="paused")

@@ -325,8 +325,8 @@ def tracker(path="", **fields):
 def allowance():
     data = tracker()
     # Include only aggregate usage, never the requested content or private replies.
-    fields = ("down", "message", "paused_until", "week_end", "weekly_dollars", "spent_week",
-              "public_today", "public_out_until", "cost", "today", "allow_today")
+    fields = ("down", "message", "paused_until", "week_end", "used_pct",
+              "public_today", "public_out_until", "cost_pct", "today", "allow_today")
     return {name: data[name] for name in fields}
 
 
@@ -353,15 +353,15 @@ def grok(operation, target, interactive):
         data = allowance()
         if data["down"]:
             raise Unavailable(data["message"] or "Grok Bot is down")
-        estimate = data["cost"]["xsearch" if kind == "reports" else "timeline"]
-        if data["spent_week"] + estimate > data["weekly_dollars"] * (1 if interactive else .75):
+        estimate = data["cost_pct"]["xsearch" if kind == "reports" else "timeline"]
+        if data["used_pct"] + estimate > (100 if interactive else 75):
             raise Unavailable(f"Weekly allowance or reserve reached. Reset at Unix time {data['week_end']}")
         if reads and not interactive and data["public_today"] + reads > 750:
             raise Unavailable("Public read reserve reached. Retry after 00:00 UTC.")
         job = "xread-" + secrets.token_hex(12)
         tracker("/take", kind=kind, reads=reads, id=job)
         cmd = [exe, operation] + ([target] if target else [])
-        result = {"source": "Grok Bot", "reservation": job, "estimated_usd": estimate}
+        result = {"source": "Grok Bot", "reservation": job, "estimated_pct_of_week": estimate}
         try:
             run = subprocess.run(cmd, capture_output=True, text=True, timeout=420)
             if run.returncode:
