@@ -58,6 +58,10 @@ API keys live in 1Password. Never print, commit or share a secret.
 - `alejo-m4` is the main Mac, `mac-air-2` the other Mac and `agent-server` the
   server; each reaches the others with `ssh <name>` over Tailscale.
 
+- For downloads, including torrents, read the server guide at
+  `~/best/systems/server/docs/downloads.md` on a Mac or
+  `~/work/server/docs/downloads.md` on agent-server.
+
 ## Filesystem organization
 
 All our work lives in `~/best/`, in five top folders:
