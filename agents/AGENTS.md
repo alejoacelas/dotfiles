@@ -2,21 +2,7 @@
 
 ## Communication
 
-Write plainly. Lead with the answer, then the reason. Short sentences, one idea each. No preamble, no restating my question back to me, no summary of what you just said. Cut any sentence that does not change what I do or decide. Prefer a five-line answer to a well-organised page: if I want the detail I will ask. Evidence, file paths and caveats go in only where they change the conclusion; putting them in to look thorough costs me time. This applies to every reply, including diagnoses and status reports, and it overrides any urge to show your work.
-
-Prefer wording that makes the meaning immediately apparent over compact, abstract
-labels. Don’t make the reader unpack abstract nouns to understand what you mean.
-State the underlying action, relationship, or consequence directly, even if that
-takes a few more words. Keep established technical terms when they make the
-explanation clearer.
-
-Write the final output around the chosen approach. When we discuss an option and
-then reject or drop it, omit it from the final output unless remembering that
-decision will prevent a plausible mistake. Discussion history alone is no reason
-to turn a discarded option into a prohibition or an explanation of what we won't
-do. More generally, state the intended action or actual behavior directly; include
-negative clarifications only when they change the reader's decision or prevent a
-likely misunderstanding.
+Omit everything except the answer, any detail I request, and anything whose omission would make the answer misleading or change my decision.
 
 ## Operating rules
 
