@@ -13,7 +13,18 @@
 # @raycast.description Capture the current window + draft text and open a Gemini draft-check thread in BB.
 
 set -euo pipefail
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="/Applications/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/host-daemon/dist:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+LOG="/tmp/check-draft.log"
+exec 2>>"$LOG"
+echo "--- $(date '+%Y-%m-%d %H:%M:%S') ---" >&2
+on_err() {
+  local rc=$?
+  echo "FAILED (exit $rc)" >&2
+  osascript -e "display notification \"Failed (exit $rc) — see /tmp/check-draft.log\" with title \"Check Draft\"" 2>/dev/null || true
+}
+trap 'rm -f "${TMP_IMG:-}"' EXIT
+trap on_err ERR
 
 DRAFT="${1:-}"
 if [ -z "$DRAFT" ]; then
@@ -30,11 +41,13 @@ FRONT_APP="$(osascript -e 'tell application "System Events" to get name of first
 FRONT_WIN="$(osascript -e 'tell application "System Events" to tell (first application process whose frontmost is true) to get name of front window' 2>/dev/null || true)"
 
 TMP_IMG="$(mktemp -t check-draft-XXXXXX).png"
-trap 'rm -f "$TMP_IMG"' EXIT
 
 IMG_ARGS=()
-if screencapture -m -x "$TMP_IMG" 2>/dev/null && [ -s "$TMP_IMG" ]; then
+if /usr/sbin/screencapture -m -x "$TMP_IMG" 2>&1 && [ -s "$TMP_IMG" ]; then
   IMG_ARGS=(--image "$TMP_IMG")
+  echo "Screenshot captured: $(ls -lh "$TMP_IMG" | awk '{print $5}')" >&2
+else
+  echo "Screenshot unavailable, continuing without image" >&2
 fi
 
 SNIPPET="$(printf '%s' "$DRAFT" | tr '\n' ' ' | cut -c1-42)"
@@ -70,9 +83,11 @@ OUT="$(printf '%s' "$PROMPT" | bb thread spawn \
   --reasoning-level medium \
   --section sec_esbxii6iqc \
   --title "$TITLE" \
-  "${IMG_ARGS[@]}" \
+  ${IMG_ARGS[@]+"${IMG_ARGS[@]}"} \
   --prompt-file - \
   --json)"
 
 THREAD_ID="$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+echo "Spawned $THREAD_ID" >&2
 bb thread open "$THREAD_ID" >/dev/null 2>&1 || true
+open -a bb >/dev/null 2>&1 || true
