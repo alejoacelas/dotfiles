@@ -23,8 +23,10 @@ on_err() {
   echo "FAILED (exit $rc)" >&2
   osascript -e "display notification \"Failed (exit $rc) — see /tmp/check-draft.log\" with title \"Check Draft\"" 2>/dev/null || true
 }
-trap 'rm -f "${TMP_IMG:-}"' EXIT
+trap 'rm -f "${TMP_IMG:-}" "${TMP_PROMPT:-}"' EXIT
 trap on_err ERR
+
+ARTICLE_PATH="$HOME/best/personal/projects/2026-12-28-reply-practice/abandon-hope.md"
 
 DRAFT="${1:-}"
 if [ -z "$DRAFT" ]; then
@@ -50,17 +52,23 @@ else
   echo "Screenshot unavailable, continuing without image" >&2
 fi
 
-SNIPPET="$(printf '%s' "$DRAFT" | tr '\n' ' ' | cut -c1-42)"
-if [ -n "$FRONT_APP" ] && [ -n "$SNIPPET" ]; then
-  TITLE="Draft check ($FRONT_APP): $SNIPPET"
-elif [ -n "$FRONT_APP" ]; then
-  TITLE="Draft check ($FRONT_APP)"
-else
-  TITLE="Draft check"
-fi
+slugify() {
+  printf '%s' "$1" \
+    | tr '[:upper:]' '[:lower:]' \
+    | tr -d "'" \
+    | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
 
-PROMPT="$(cat <<EOF
-I'm about to send a message and want a quick check on it through the *Abandon Hope* / Mind-Control Project lens.
+APP_SLUG="$(slugify "$FRONT_APP")"
+DRAFT_SLUG="$(slugify "$(printf '%s' "$DRAFT" | tr '\n' ' ' | cut -c1-36)")"
+TITLE="draft-check"
+[ -n "$APP_SLUG" ] && TITLE="${TITLE}-${APP_SLUG}"
+[ -n "$DRAFT_SLUG" ] && TITLE="${TITLE}-${DRAFT_SLUG}"
+TITLE="$(printf '%s' "$TITLE" | cut -c1-56 | sed -E 's/-+$//')"
+
+TMP_PROMPT="$(mktemp -t check-draft-prompt-XXXXXX).md"
+cat <<EOF > "$TMP_PROMPT"
+I'm about to send a message and want you to help me diagnose what's going on through the lens of the essay below (*Abandon Hope: A Social Anxiety Self-Treatment Protocol*).
 
 **Frontmost app:** ${FRONT_APP:-unknown}
 **Window:** ${FRONT_WIN:-unknown}
@@ -70,13 +78,17 @@ ${DRAFT:-(No text was passed — read my draft directly from the input box in th
 
 **Instructions:**
 1. Look at the attached screenshot to identify the app, person/channel, and visible messages.
-2. **Before answering, read the full recent conversation with your tools** (\`msgs\` for Signal/WhatsApp/Telegram, \`slk\` or the \`agent-server\` Slack proxy for Slack, and \`~/best/systems/desk/\` for relevant call notes/people) so you have the full context of what's going on, not just what's visible on screen.
-3. Give a short, direct diagnosis (2–3 sentences): flag any Mind-Control Project patterns—hedging, reflex "sorry", guilt-managing, over-explaining, multi-texting into silence, or shrinking/deferring on a real boundary or bid—or tell me plainly if the draft is already clean.
-4. Offer 2–3 shorter alternatives in my actual voice (plain, casual, direct; no stiff or canned idioms like "fair enough" or "I'll keep that in mind with you") that keep my actual boundary or bid intact.
-EOF
-)"
+2. **Before answering, read the full recent conversation using your tools** so you understand the full context of what's going on, not just what's visible on screen.
+3. Diagnose the situation directly, taking the stance of the author where it applies: figure out what's actually going on here—what goal I'm chasing, whether the Mind-Control Project is running (hedging, reflex apologizing, guilt-managing, over-explaining, trying to guarantee someone else's reaction, or shrinking/avoiding a real boundary or bid), or tell me plainly if the draft is already clean. Do not offer rewordings of the message unless I ask.
 
-OUT="$(printf '%s' "$PROMPT" | bb thread spawn \
+---
+
+# Reference Essay: Abandon Hope: A Social Anxiety Self-Treatment Protocol
+
+EOF
+cat "$ARTICLE_PATH" >> "$TMP_PROMPT"
+
+OUT="$(bb thread spawn \
   --project proj_h3nxsam556 \
   --provider acp-agy \
   --model gemini-4-neon \
@@ -84,10 +96,10 @@ OUT="$(printf '%s' "$PROMPT" | bb thread spawn \
   --section sec_esbxii6iqc \
   --title "$TITLE" \
   ${IMG_ARGS[@]+"${IMG_ARGS[@]}"} \
-  --prompt-file - \
+  --prompt-file "$TMP_PROMPT" \
   --json)"
 
 THREAD_ID="$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-echo "Spawned $THREAD_ID" >&2
+echo "Spawned $THREAD_ID ($TITLE)" >&2
 bb thread open "$THREAD_ID" >/dev/null 2>&1 || true
 open -a bb >/dev/null 2>&1 || true
