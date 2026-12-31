@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Required parameters:
+# @raycast.schemaVersion 1
+# @raycast.title Check Draft
+# @raycast.mode silent
+#
+# Optional parameters:
+# @raycast.icon ✍️
+# @raycast.argument1 { "type": "text", "placeholder": "Draft text (optional; falls back to clipboard)", "optional": true }
+# @raycast.packageName Personal
+#
+# Documentation:
+# @raycast.description Capture the current window + draft text and open a Gemini draft-check thread in BB.
+
+set -euo pipefail
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+DRAFT="${1:-}"
+if [ -z "$DRAFT" ]; then
+  DRAFT="$(pbpaste 2>/dev/null || true)"
+fi
+
+# Give launcher palette a moment to dismiss before taking the screenshot
+sleep 0.15
+
+FRONT_APP="$(osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true' 2>/dev/null || true)"
+FRONT_WIN="$(osascript -e 'tell application "System Events" to tell (first application process whose frontmost is true) to get name of front window' 2>/dev/null || true)"
+
+TMP_IMG="$(mktemp -t check-draft-XXXXXX).png"
+trap 'rm -f "$TMP_IMG"' EXIT
+
+IMG_ARGS=()
+if screencapture -m -x "$TMP_IMG" 2>/dev/null && [ -s "$TMP_IMG" ]; then
+  IMG_ARGS=(--image "$TMP_IMG")
+fi
+
+SNIPPET="$(printf '%s' "$DRAFT" | tr '\n' ' ' | cut -c1-42)"
+if [ -n "$FRONT_APP" ] && [ -n "$SNIPPET" ]; then
+  TITLE="Draft check ($FRONT_APP): $SNIPPET"
+elif [ -n "$FRONT_APP" ]; then
+  TITLE="Draft check ($FRONT_APP)"
+else
+  TITLE="Draft check"
+fi
+
+PROMPT="$(cat <<EOF
+I'm about to send a message and want a quick check on it through the *Abandon Hope* / Mind-Control Project lens.
+
+**Frontmost app:** ${FRONT_APP:-unknown}
+**Window:** ${FRONT_WIN:-unknown}
+
+**Draft I'm considering sending:**
+${DRAFT:-(No text was passed — read my draft directly from the input box in the attached screenshot.)}
+
+**Instructions:**
+1. Look at the attached screenshot to identify the app, person/channel, and visible messages.
+2. **Before answering, read the full recent conversation with your tools** (\`msgs\` for Signal/WhatsApp/Telegram, \`slk\` or the \`agent-server\` Slack proxy for Slack, and \`~/best/systems/desk/\` for relevant call notes/people) so you have the full context of what's going on, not just what's visible on screen.
+3. Give a short, direct diagnosis (2–3 sentences): flag any Mind-Control Project patterns—hedging, reflex "sorry", guilt-managing, over-explaining, multi-texting into silence, or shrinking/deferring on a real boundary or bid—or tell me plainly if the draft is already clean.
+4. Offer 2–3 shorter alternatives in my actual voice (plain, casual, direct; no stiff or canned idioms like "fair enough" or "I'll keep that in mind with you") that keep my actual boundary or bid intact.
+EOF
+)"
+
+OUT="$(printf '%s' "$PROMPT" | bb thread spawn \
+  --project proj_h3nxsam556 \
+  --provider acp-agy \
+  --model gemini-4-neon \
+  --reasoning-level medium \
+  --section sec_esbxii6iqc \
+  --title "$TITLE" \
+  "${IMG_ARGS[@]}" \
+  --prompt-file - \
+  --json)"
+
+THREAD_ID="$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+bb thread open "$THREAD_ID" >/dev/null 2>&1 || true
