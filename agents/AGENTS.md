@@ -27,9 +27,10 @@ or client information, or others' non-public information.
 ## Safety
 
 Never send communication on my behalf without my explicit confirmation. A message
-whose content an agent drafted, as opposed to a rewording of what I said, starts with
-"Claude here:", "GPT here:" or "Gemini here:" by default. Use `trash` instead of
-destructive recursive deletion.
+to other people whose content an agent drafted, as opposed to a rewording of what I
+said, starts with "Claude here:", "GPT here:" or "Gemini here:" by default. Leave the
+prefix out of anything internal, such as replies to me, notes and messages between
+agents. Use `trash` instead of destructive recursive deletion.
 
 ## Credentials
 
